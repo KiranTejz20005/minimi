@@ -40,7 +40,35 @@ function usageOf(u: unknown): TokenUsage | undefined {
   return {
     inputTokens: n(r.input_tokens) + n(r.cache_read_input_tokens) + n(r.cache_creation_input_tokens),
     outputTokens: n(r.output_tokens),
+    ...(typeof r.cache_read_input_tokens === "number" ? { cachedInputTokens: r.cache_read_input_tokens } : {}),
+    ...(n(r.cache_creation_input_tokens) > 0 ? { cacheWriteInputTokens: n(r.cache_creation_input_tokens) } : {}),
   };
+}
+
+/**
+ * Request settings that depend on the model. Sending one a model does not know is a 400, so anything not known to be
+ * accepted is left out and the model runs on its defaults.
+ */
+export function modelOptions(model: string, effort: "low" | "medium"): Record<string, unknown> {
+  // Effort does not exist before the 4.6 generation (and on Haiku 4.5).
+  const hasEffort = !/^claude-(3|haiku-4|(?:sonnet|opus)-4-[0-5]|(?:sonnet|opus)-4-20)/.test(model);
+  return {
+    // Only Sonnet 5.5 can skip thinking before the first token; every other current model rejects this value.
+    ...(/^claude-sonnet-5-5$/.test(model) ? { thinking: { type: "between_tools" } } : {}),
+    ...(hasEffort ? { output_config: { effort } } : {}),
+  };
+}
+
+/** Cache the conversation so far: each step of a tool loop then only pays full price for what is new. Never mutates the input. */
+export function withCacheBreakpoint(messages: MessageParam[]): MessageParam[] {
+  const last = messages.at(-1);
+  if (!last) return messages;
+  const blocks = (typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : [...last.content]) as ContentBlockParam[];
+  const i = blocks.length - 1;
+  const block = blocks[i];
+  if (!block || (block.type !== "text" && block.type !== "tool_result") || (block.type === "text" && !block.text)) return messages;
+  blocks[i] = { ...block, cache_control: { type: "ephemeral" } };
+  return [...messages.slice(0, -1), { ...last, content: blocks }];
 }
 
 export function createAnthropicLlm(apiKey?: string): LLM {
@@ -58,17 +86,11 @@ export function createAnthropicLlm(apiKey?: string): LLM {
           model: req.model,
           max_tokens: req.maxTokens ?? Math.max(8_192, cfg.MAX_OUTPUT_TOKENS),
           system: req.system,
-          messages: req.messages as MessageParam[],
-          tools: req.tools,
-          ...(req.forceTool && req.tools?.length
-            ? {
-                tool_choice: req.forceToolName
-                  ? { type: "tool", name: req.forceToolName }
-                  : { type: "any" },
-              }
-            : {}),
-          thinking: { type: "between_tools" },
-          output_config: { effort: "medium" },
+          messages: withCacheBreakpoint(req.messages as MessageParam[]),
+          // req.forceTool is not sent: current Claude models answer a forced tool_choice with a 400 (see LLMStreamRequest).
+          tools: req.tools ?? req.withheldTools,
+          ...(!req.tools && req.withheldTools?.length ? { tool_choice: { type: "none" } } : {}),
+          ...modelOptions(req.model, "medium"),
         } as unknown as Parameters<typeof client.messages.stream>[0],
         { signal: req.signal },
       );
@@ -79,6 +101,7 @@ export function createAnthropicLlm(apiKey?: string): LLM {
       for await (const event of stream as AsyncIterable<RawMessageStreamEvent>) {
         if (event.type === "content_block_start") {
           const start = event as RawContentBlockStartEvent;
+          if (start.content_block.type === "thinking") yield { type: "thinking_started" };
           if (start.content_block.type === "tool_use") {
             currentToolIndex = start.index;
             tools.set(start.index, {
@@ -119,10 +142,12 @@ export function createAnthropicLlm(apiKey?: string): LLM {
     async json<T>(req: LLMJsonRequest): Promise<T> {
       const res = await client.messages.create({
         model: req.model,
-        max_tokens: 2048,
+        max_tokens: 4096, // thinking, where the model has it, counts toward this
         system: req.system,
         messages: [{ role: "user", content: req.user }],
-      }, { signal: req.signal });
+        ...modelOptions(req.model, "low"),
+      } as unknown as Anthropic.MessageCreateParamsNonStreaming, { signal: req.signal });
+      if (res.stop_reason === "refusal") throw new Error("the model declined this request");
       const text =
         res.content.find((c) => c.type === "text")?.text?.trim() ?? "";
       const cleaned = text

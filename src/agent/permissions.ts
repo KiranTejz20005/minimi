@@ -166,7 +166,7 @@ export class PermissionGate {
   allows(name: string, input: unknown, id?: string): boolean {
     const cls = this.classify(name, input);
     if (cls === null) return true;
-    if (cls === "network") return this.networkDecision !== false;
+    if (cls === "network") return this.networkDecision === true;
     return this.decisions.get(this.keyOf({ id, name, input })) === true;
   }
 }

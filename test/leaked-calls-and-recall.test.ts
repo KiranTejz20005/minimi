@@ -50,7 +50,7 @@ describe("tool calls written as text are recovered (the garbled 'read_attachment
     expect(s.requests).toHaveLength(2);
   });
 
-  it("prose followed by a leaked call on a later step: the prose streams, the markup does not", async () => {
+  it("prose followed by a leaked call on a later step: the prose is a status, never part of the answer; the markup is never shown", async () => {
     const db = freshDb();
     const s = scriptedLlm([
       tools([use("a", "calculate", { expression: "1+1" })]),
@@ -58,10 +58,12 @@ describe("tool calls written as text are recovered (the garbled 'read_attachment
       answer("The result is 4."),
     ]);
     const tokens: string[] = [];
-    const res = await turn(db, s.llm, "add some numbers", {}, { onToken: (t) => tokens.push(t) });
+    const statuses: string[] = [];
+    const res = await turn(db, s.llm, "add some numbers", {}, { onToken: (t) => tokens.push(t), onStatus: (t) => statuses.push(t) });
     const shown = tokens.join("");
-    expect(shown).toContain("Let me check once more.");
-    expect(shown).not.toContain("<calculate>");
+    expect(statuses).toContain("Let me check once more.");
+    expect(shown).toBe("The result is 4.");
+    expect(statuses.join("")).not.toContain("<calculate>");
     expect(res.answer).toBe("The result is 4.");
   });
 });

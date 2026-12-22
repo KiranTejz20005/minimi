@@ -1,4 +1,5 @@
 import { getConfig } from "../config.js";
+import { UNPARSED_ARGS } from "./types.js";
 import type {
   AssistantBlock,
   LLM,
@@ -153,6 +154,7 @@ export function createOpenAILlm(apiKey?: string): LLM {
 
       let text = "";
       let finish: string | null = null;
+      let completed = false;
       let usage: TokenUsage | undefined;
       const tools = new Map<number, { id: string; name: string; args: string }>();
 
@@ -169,7 +171,10 @@ export function createOpenAILlm(apiKey?: string): LLM {
           buf = buf.slice(nl + 1);
           if (!line.startsWith("data:")) continue;
           const data = line.slice(5).trim();
-          if (data === "[DONE]") break outer;
+          if (data === "[DONE]") {
+            completed = true;
+            break outer;
+          }
           let json: any;
           try {
             json = JSON.parse(data);
@@ -180,7 +185,10 @@ export function createOpenAILlm(apiKey?: string): LLM {
           if (json.usage && typeof json.usage === "object") {
             const inT = Number(json.usage.prompt_tokens ?? json.usage.input_tokens);
             const outT = Number(json.usage.completion_tokens ?? json.usage.output_tokens);
-            if (Number.isFinite(inT) && Number.isFinite(outT)) usage = { inputTokens: inT, outputTokens: outT };
+            const cached = Number(json.usage.prompt_tokens_details?.cached_tokens);
+            if (Number.isFinite(inT) && Number.isFinite(outT)) {
+              usage = { inputTokens: inT, outputTokens: outT, ...(Number.isFinite(cached) ? { cachedInputTokens: cached } : {}) };
+            }
           }
           const choice = json.choices?.[0];
           if (!choice) continue;
@@ -201,6 +209,10 @@ export function createOpenAILlm(apiKey?: string): LLM {
         }
       }
 
+      // Neither a finish reason nor [DONE]: the connection dropped. That is not a finished answer.
+      const interrupted = !finish && !completed;
+      if (interrupted && !text && tools.size === 0) throw new Error("LLM stream ended without a reply");
+
       const content: Exclude<AssistantBlock, string> = [];
       if (text) content.push({ type: "text", text });
       let n = 0;
@@ -209,7 +221,7 @@ export function createOpenAILlm(apiKey?: string): LLM {
         try {
           input = t.args ? JSON.parse(t.args) : {};
         } catch {
-          input = {};
+          input = { [UNPARSED_ARGS]: t.args.slice(0, 500) }; // the dispatcher reports this; {} would look like missing arguments
         }
         content.push({ type: "tool_use", id: t.id || `call_${Date.now()}_${n++}`, name: t.name, input });
       }
@@ -217,27 +229,25 @@ export function createOpenAILlm(apiKey?: string): LLM {
       yield {
         type: "done",
         // "length" wins over tool calls: a call cut off mid-arguments must not be executed (agent/loop.ts retries).
-        stopReason: finish === "length" ? "max_tokens" : tools.size > 0 ? "tool_use" : "end_turn",
+        stopReason: finish === "length" ? "max_tokens" : interrupted ? "interrupted" : tools.size > 0 ? "tool_use" : "end_turn",
         content,
         ...(usage ? { usage } : {}),
       };
     },
 
     async json<T>(req: LLMJsonRequest): Promise<T> {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: headers(key),
-        body: JSON.stringify({
+      const res = await post(
+        {
           model: req.model,
           max_tokens: 2048,
           messages: [
             { role: "system", content: req.system },
             { role: "user", content: req.user },
           ],
-        }),
-        signal: req.signal,
-      });
-      if (!res.ok) throw new Error(`LLM request failed (${res.status})`);
+        },
+        req.signal,
+      );
+      if (!res?.ok) throw new Error(`LLM request failed (${res?.status ?? "no response"})`);
       const data = (await res.json()) as any;
       const text: string = data.choices?.[0]?.message?.content?.trim() ?? "";
       const cleaned = text.replace(/^```json\s*/i, "").replace(/\s*```$/i, "").trim();
