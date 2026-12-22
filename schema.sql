@@ -218,3 +218,24 @@ CREATE TABLE IF NOT EXISTS feed_status (
   error TEXT,
   at    TEXT NOT NULL
 );
+
+-- To-do items the user asked the agent to keep (manage_tasks). Survive chat deletion, like saved_memories. Additive; safe to re-run.
+CREATE TABLE IF NOT EXISTS tasks (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL DEFAULT 'local',
+  title        TEXT NOT NULL,
+  notes        TEXT,
+  due          TEXT,                       -- YYYY-MM-DD, a calendar date in the user's zone
+  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done')),
+  created_at   TEXT NOT NULL,
+  completed_at TEXT,
+  turn_id      TEXT                        -- turn that added it (no FK: survives chat deletion)
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, status, due);
+
+-- What the model said about a headline (Discover clean-up), so it is asked once and not on every refresh. Additive; safe to re-run.
+CREATE TABLE IF NOT EXISTS funding_verdicts (
+  url        TEXT PRIMARY KEY,
+  extraction TEXT,                         -- JSON; NULL = not a funding round
+  at         TEXT NOT NULL
+);

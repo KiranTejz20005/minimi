@@ -1,16 +1,23 @@
 /** Server-side column statistics for table attachments, so the model never has to add up numbers itself. */
 
+import { cleanNumber } from "../tools/calc/errors.js";
+
 export type ColumnStats =
-  | { name: string; type: "number"; count: number; empty: number; min: number; max: number; sum: number; mean: number }
+  | { name: string; type: "number"; count: number; empty: number; /** Cells with text in a column of numbers; not part of the figures. */ nonNumeric: number; min: number; max: number; sum: number; mean: number }
   | { name: string; type: "text"; count: number; empty: number; distinct: number; top: { value: string; n: number }[] };
 
-const NUM_RE = /^[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
+// Thousands (1,234,567) and Indian (12,34,567) grouping.
+const NUM_RE = /^[-+]?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3}|\d+)(?:\.\d+)?$/;
+const CURRENCY = "[$€£¥₹]";
 
-/** Parse "1,234.5", "$12", "45%" (percent stays as the written number). Returns null when not numeric. */
+/** Parse "1,234.5", "$12", "-$12", "(1,200)" (accounting for -1200), "45%" (percent stays as the written number). Returns null when not numeric. */
 export function toNumber(raw: string): number | null {
   let s = raw.trim();
   if (!s) return null;
-  s = s.replace(/^[$€£]\s?/, "").replace(/\s?%$/, "");
+  s = s.replace(/[\u2212\u2013]/g, "-");
+  const bracketed = /^\(\s*([^()+-]+?)\s*\)(\s?%)?$/.exec(s);
+  if (bracketed) s = `-${bracketed[1]}`;
+  s = s.replace(new RegExp(`^([-+]?)\\s?${CURRENCY}\\s?([-+]?)`), (_m, a: string, b: string) => (a && b ? "x" : a || b)).replace(/\s?%$/, "");
   if (/^[-+]?\.\d+$/.test(s)) s = s.replace(".", "0.");
   if (!NUM_RE.test(s)) {
     if (/^[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i.test(s)) return Number(s);
@@ -20,7 +27,20 @@ export function toNumber(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-const round = (n: number) => Number(n.toPrecision(12));
+/** Hides binary noise without touching digits the file really contains. */
+const round = cleanNumber;
+
+/** Neumaier summation: a plain loop over many decimals drifts in the last digits shown. */
+function sumOf(xs: number[]): number {
+  let sum = 0;
+  let lost = 0;
+  for (const x of xs) {
+    const t = sum + x;
+    lost += Math.abs(sum) >= Math.abs(x) ? sum - t + x : x - t + sum;
+    sum = t;
+  }
+  return sum + lost;
+}
 
 export function columnStats(header: string[], rows: string[][]): ColumnStats[] {
   return header.map((name, c) => {
@@ -30,14 +50,22 @@ export function columnStats(header: string[], rows: string[][]): ColumnStats[] {
     const nums = nonEmpty.map(toNumber);
     const numeric = nums.filter((n): n is number => n !== null);
     if (nonEmpty.length && numeric.length / nonEmpty.length >= 0.9) {
-      const sum = numeric.reduce((a, b) => a + b, 0);
+      const sum = sumOf(numeric);
+      // Not Math.min(...numeric): spreading a long column overflows the stack.
+      let min = Infinity;
+      let max = -Infinity;
+      for (const n of numeric) {
+        if (n < min) min = n;
+        if (n > max) max = n;
+      }
       return {
         name: name || `col${c + 1}`,
         type: "number" as const,
         count: numeric.length,
-        empty: empty + (nonEmpty.length - numeric.length),
-        min: round(Math.min(...numeric)),
-        max: round(Math.max(...numeric)),
+        empty,
+        nonNumeric: nonEmpty.length - numeric.length,
+        min: round(min),
+        max: round(max),
         sum: round(sum),
         mean: round(sum / numeric.length),
       };

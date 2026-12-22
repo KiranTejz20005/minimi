@@ -45,8 +45,9 @@ describe("calculateTool definition", () => {
     const a = calculateTool.dedupeKey!(calculateTool.validate({ expression: "2 +  2" }));
     const b = calculateTool.dedupeKey!(calculateTool.validate({ expression: " 2 + 2 " }));
     expect(a).toBe(b);
-    expect(calculateTool.dedupeKey!(calculateTool.validate({ expression: "5 KM to Miles" }))).toBe(
-      calculateTool.dedupeKey!(calculateTool.validate({ expression: "5 km to miles" })),
+    // Case matters in units: 5 mWh and 5 MWh are different questions.
+    expect(calculateTool.dedupeKey!(calculateTool.validate({ expression: "5 mWh to J" }))).not.toBe(
+      calculateTool.dedupeKey!(calculateTool.validate({ expression: "5 MWh to J" })),
     );
   });
 });

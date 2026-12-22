@@ -18,10 +18,10 @@ const MAX_DEPTH = 64;
 const MAX_EXPONENT = 10_000;
 const MAX_FACTORIAL = 170;
 
-type Token = { t: "num"; v: number } | { t: "id"; v: string } | { t: "op"; v: string };
+type Token = { t: "num"; v: number; raw: string } | { t: "id"; v: string } | { t: "op"; v: string };
 
 type Node =
-  | { k: "num"; v: number }
+  | { k: "num"; v: number; raw?: string }
   | { k: "pct"; e: Node }
   | { k: "neg"; e: Node }
   | { k: "bin"; op: string; l: Node; r: Node }
@@ -155,7 +155,7 @@ function tokenize(src: string): Token[] {
       if (i < n && /[A-Za-z_]/.test(src[i]!)) {
         throw new CalcError("implicit multiplication is not supported; write the * explicitly (e.g. 2 * pi)");
       }
-      push({ t: "num", v });
+      push({ t: "num", v, raw: m[0] });
     } else if (/[A-Za-z_]/.test(c)) {
       let j = i + 1;
       while (j < n && /[A-Za-z0-9_]/.test(src[j]!)) j++;
@@ -211,7 +211,10 @@ class Parser {
     while (this.isOp("+") || this.isOp("-")) {
       const op = (this.toks[this.pos++] as { v: "+" | "-" }).v;
       const r = this.term();
-      l = r.k === "pct" ? { k: "addpct", op, l, r } : { k: "bin", op, l, r };
+      const lp = percentOf(l);
+      // "9% + 9%" is 18%: only a percentage added to a plain number means "of that number".
+      if (r.k === "pct" && lp) l = { k: "pct", e: { k: "bin", op, l: lp, r: r.e } };
+      else l = r.k === "pct" ? { k: "addpct", op, l, r } : { k: "bin", op, l, r };
     }
     this.depth--;
     return l;
@@ -281,7 +284,7 @@ class Parser {
     const t = this.peek();
     if (!t) throw new CalcError("unexpected end of expression");
     this.pos++;
-    if (t.t === "num") return { k: "num", v: t.v };
+    if (t.t === "num") return { k: "num", v: t.v, raw: t.raw };
     if (t.t === "op") {
       if (t.v === "(") {
         const inner = this.additive();
@@ -315,6 +318,71 @@ class Parser {
     if (FUNCTIONS.has(t.v)) throw new CalcError(`${t.v} is a function; call it with parentheses, e.g. ${t.v}(x)`);
     throw new CalcError(`unknown identifier "${excerpt(t.v)}"`);
   }
+}
+
+/** The number before the % sign when the node is a percentage ("-5%" included). */
+function percentOf(n: Node): Node | null {
+  if (n.k === "pct") return n.e;
+  const inner = n.k === "neg" ? percentOf(n.e) : null;
+  return inner && { k: "neg", e: inner };
+}
+
+/** Largest result worked out digit by digit; far above any real use, and it bounds the work. */
+const MAX_EXACT_BITS = 1100;
+
+function bounded(x: bigint): bigint | null {
+  return x.toString(2).length <= MAX_EXACT_BITS ? x : null;
+}
+
+/** The exact value when the whole expression stays within whole numbers; null when it does not (then doubles are used). */
+function evalExact(n: Node): bigint | null {
+  switch (n.k) {
+    case "num":
+      if (n.raw && /^\d+$/.test(n.raw)) return BigInt(n.raw);
+      return Number.isSafeInteger(n.v) ? BigInt(n.v) : null;
+    case "neg": {
+      const e = evalExact(n.e);
+      return e === null ? null : -e;
+    }
+    case "bin": {
+      const l = evalExact(n.l);
+      const r = l === null ? null : evalExact(n.r);
+      if (l === null || r === null) return null;
+      if (n.op === "+") return bounded(l + r);
+      if (n.op === "-") return bounded(l - r);
+      if (n.op === "*") return bounded(l * r);
+      if (n.op === "/") return r !== 0n && l % r === 0n ? l / r : null;
+      if (n.op === "%") return r === 0n ? null : l % r;
+      return exactPower(l, r);
+    }
+    case "call": {
+      const a: bigint[] = [];
+      for (const arg of n.args) {
+        const v = evalExact(arg);
+        if (v === null) return null;
+        a.push(v);
+      }
+      if (n.name === "factorial" && a.length === 1 && a[0]! >= 0n && a[0]! <= BigInt(MAX_FACTORIAL)) {
+        let f = 1n;
+        for (let i = 2n; i <= a[0]!; i++) f *= i;
+        return f;
+      }
+      if (n.name === "pow" && a.length === 2) return exactPower(a[0]!, a[1]!);
+      if (n.name === "mod" && a.length === 2 && a[1] !== 0n) return a[0]! % a[1]!;
+      if (n.name === "abs" && a.length === 1) return a[0]! < 0n ? -a[0]! : a[0]!;
+      if (n.name === "min" && a.length) return a.reduce((x, y) => (y < x ? y : x));
+      if (n.name === "max" && a.length) return a.reduce((x, y) => (y > x ? y : x));
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+function exactPower(b: bigint, e: bigint): bigint | null {
+  if (e < 0n) return null;
+  const bits = BigInt(b.toString(2).length);
+  return bits * e > BigInt(MAX_EXACT_BITS) && b !== 0n && b !== 1n && b !== -1n ? null : b ** e;
 }
 
 function finite(x: number): number {
@@ -359,10 +427,17 @@ function evalNode(n: Node): number {
   }
 }
 
-function evalString(src: string): number {
+function parseString(src: string): Node {
   if (src.length > MAX_INPUT_CHARS) throw new CalcError(`expression is too long (limit ${MAX_INPUT_CHARS} characters)`);
-  return evalNode(new Parser(tokenize(normalize(src))).parse());
+  return new Parser(tokenize(normalize(src))).parse();
 }
+
+function evalString(src: string): number {
+  return evalNode(parseString(src));
+}
+
+/** Longest whole number written out in full; beyond it the first digits and the size say more. */
+const MAX_FULL_DIGITS = 60;
 
 const WHAT_PCT_OF_IS = /^what\s+(?:percent|percentage|%)\s+of\s+(.+?)\s+is\s+(.+)$/i;
 const IS_WHAT_PCT_OF = /^(.+?)\s+is\s+what\s+(?:percent|percentage|%)\s+of\s+(.+)$/i;
@@ -399,6 +474,12 @@ export function evaluateMath(input: string): CalcOutput {
     return { result: pct, text: `change from ${m[1]} to ${m[2]} is ${pct}%` };
   }
 
-  const result = formatNumber(evalString(src));
+  const node = parseString(src);
+  const value = evalNode(node); // first: it is what reports division by zero, overflow and domain errors
+  const exact = evalExact(node);
+  if (exact !== null && String(exact).length <= MAX_FULL_DIGITS) return { result: String(exact), text: `${src} = ${exact}` };
+  const result = formatNumber(value);
+  // Past 2^53 a double no longer holds every digit: say so instead of printing made-up ones as exact.
+  if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return { result, text: `${src} ≈ ${result} (about 15 significant digits)` };
   return { result, text: `${src} = ${result}` };
 }

@@ -106,6 +106,9 @@ for (const [p, word, f] of bin) {
 }
 
 // energy (base: joule)
+// Written exactly so, "m" is milli and "M" is mega: the case-insensitive names below must not turn one into the other.
+add("energy", "mJ", 1e-3, ["millijoule", "millijoules"], ["mJ"]);
+add("energy", "mWh", 3.6, ["milliwatt hour", "milliwatt hours"], ["mWh"]);
 add("energy", "J", 1, ["j", "joule", "joules"]);
 add("energy", "kJ", 1000, ["kj", "kilojoule", "kilojoules"]);
 add("energy", "MJ", 1e6, ["mj", "megajoule", "megajoules"]);
@@ -118,6 +121,7 @@ add("energy", "BTU", 1055.05585262, ["btu", "btus"]);
 add("energy", "eV", 1.602176634e-19, ["ev", "electronvolt", "electronvolts"]);
 
 // pressure (base: pascal)
+add("pressure", "mPa", 1e-3, ["millipascal", "millipascals"], ["mPa"]);
 add("pressure", "Pa", 1, ["pa", "pascal", "pascals"]);
 add("pressure", "hPa", 100, ["hpa", "hectopascal", "hectopascals"]);
 add("pressure", "kPa", 1000, ["kpa", "kilopascal", "kilopascals"]);

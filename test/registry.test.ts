@@ -103,8 +103,8 @@ describe("validation, unknown tools, declined, labels", () => {
     expect(r.search).toMatchObject({ query: "x", count: 0, error: "declined by user" });
     expect(r.content).toContain("<search_results");
     const bad = await executeToolCall(call("web_search", { nope: 1 }), ctx(), true);
-    expect(bad.error).toBe("invalid web_search input");
-    expect(bad.search?.error).toBe("invalid web_search input");
+    expect(bad.error).toMatch(/^invalid web_search input \(query: /);
+    expect(bad.search?.error).toMatch(/^invalid web_search input \(query: /);
   });
 
   it("labelForCall is safe for unknown tools and malformed input", () => {

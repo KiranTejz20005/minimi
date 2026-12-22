@@ -83,6 +83,26 @@ export function knownStartupIds(db: DatabaseSync, ids: string[]): Set<string> {
   return out;
 }
 
+/** The stored round for an article, if any: one article is one round, whatever the company ended up being called. */
+export function startupIdsForUrl(db: DatabaseSync, url: string): string[] {
+  return (db.prepare(`SELECT id FROM startup_fundings WHERE url = ?`).all(url) as Row[]).map((r) => String(r.id));
+}
+
+/** undefined = never judged, null = judged not to be a funding round. */
+export function getVerdict(db: DatabaseSync, url: string): FundingExtraction | null | undefined {
+  const r = db.prepare(`SELECT extraction FROM funding_verdicts WHERE url = ?`).get(url) as Row | undefined;
+  if (!r) return undefined;
+  if (r.extraction === null) return null;
+  try {
+    return JSON.parse(String(r.extraction)) as FundingExtraction;
+  } catch {
+    return undefined;
+  }
+}
+export function saveVerdict(db: DatabaseSync, url: string, x: FundingExtraction | null, at: string): void {
+  db.prepare(`INSERT INTO funding_verdicts (url, extraction, at) VALUES (?,?,?) ON CONFLICT(url) DO UPDATE SET extraction = excluded.extraction, at = excluded.at`).run(url, x ? JSON.stringify(x) : null, at);
+}
+
 export function saveContext(db: DatabaseSync, id: string, ctx: StartupContext): void {
   db.prepare(`UPDATE startup_fundings SET context_json = ?, context_at = ? WHERE id = ?`).run(JSON.stringify(ctx), ctx.generatedAt, id);
 }
@@ -119,6 +139,7 @@ export function prune(db: DatabaseSync, nowMs = Date.now()): void {
   db.prepare(`DELETE FROM news_items WHERE published_at < ?`).run(newsCut);
   db.prepare(`DELETE FROM news_items WHERE id NOT IN (SELECT id FROM news_items ORDER BY published_at DESC LIMIT ?)`).run(NEWS_MAX_ROWS);
   db.prepare(`DELETE FROM startup_fundings WHERE published_at < ?`).run(fundCut);
+  db.prepare(`DELETE FROM funding_verdicts WHERE at < ?`).run(fundCut);
   db.prepare(`DELETE FROM startup_fundings WHERE id NOT IN (SELECT id FROM startup_fundings ORDER BY published_at DESC LIMIT ?)`).run(FUNDING_MAX_ROWS);
 }
 

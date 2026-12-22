@@ -72,8 +72,12 @@ function cellText(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (v instanceof Date) {
     if (Number.isNaN(v.getTime())) return "";
-    const iso = v.toISOString();
-    return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso.slice(0, 19) + "Z";
+    // Excel stores a day count: 14:30 comes back as 14:29:59.999. It has no time zone either, so none is written.
+    const iso = new Date(Math.round(v.getTime() / 1000) * 1000).toISOString();
+    const [date, time] = [iso.slice(0, 10), iso.slice(11, 19)];
+    const clock = time.endsWith(":00") ? time.slice(0, 5) : time;
+    if (date <= "1899-12-31") return clock; // a time of day without a date is day 0
+    return time === "00:00:00" ? date : `${date} ${clock}`;
   }
   if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
   return stripControl(String(v)).replace(/[\t\r\n]+/g, " ").trim();

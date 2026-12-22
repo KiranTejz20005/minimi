@@ -6,7 +6,7 @@ import { discoverConfig, FEED_CONCURRENCY, FEED_MAX_BYTES, FEED_TIMEOUT_MS, MAX_
 import { extractFunding, refineFundingWithLlm, type RefineCandidate } from "./extract-funding.js";
 import { FEEDS, FUNDING_SCAN_DOMAINS } from "./feeds.js";
 import { parseFeed } from "./rss.js";
-import { knownStartupIds, prune, saveFeedStatus, setState, startupId, upsertNews, upsertStartups, type FundingRow } from "./store.js";
+import { getVerdict, knownStartupIds, saveVerdict, startupIdsForUrl, prune, saveFeedStatus, setState, startupId, upsertNews, upsertStartups, type FundingRow } from "./store.js";
 import type { FeedDef, FeedStatus, FundingExtraction } from "./types.js";
 
 export type RefreshDeps = {
@@ -101,18 +101,32 @@ async function doRefresh(db: DatabaseSync, deps: RefreshDeps): Promise<RefreshRe
   });
 
   // Optional LLM clean-up, only for rows not stored yet (bounds cost) and only when a key exists.
-  let rows = candidates;
+  const idOf = (c: FundingRow) => startupId(c.extraction.company, c.extraction.round, c.item.publishedAt);
+  // Earlier verdicts first: a rejected headline stays out and a corrected name stays corrected while it is in the feed.
+  const judged = new Set<FundingRow>();
+  let rows = candidates.flatMap((c) => {
+    const v = getVerdict(db, c.item.url);
+    if (v === undefined) return [c];
+    if (v === null) return [];
+    const row = { ...c, extraction: v };
+    judged.add(row);
+    return [row];
+  });
   try {
-    const idOf = (c: FundingRow) => startupId(c.extraction.company, c.extraction.round, c.item.publishedAt);
-    const known = knownStartupIds(db, candidates.map(idOf));
-    const fresh = candidates.filter((c) => !known.has(idOf(c))).slice(0, 15); // keeps the model's JSON reply inside the 2048-token llm.json limit
+    const known = knownStartupIds(db, rows.map(idOf));
+    const fresh = rows.filter((c) => !judged.has(c) && !known.has(idOf(c)) && !startupIdsForUrl(db, c.item.url).length).slice(0, 15); // keeps the model's JSON reply inside the 2048-token llm.json limit
     const useLlm = !deps.refine && getConfig().hasLlm && discoverConfig().llmRefine;
     if ((deps.refine || useLlm) && fresh.length) {
       const cands = fresh.map((c) => ({ title: c.item.title, summary: c.item.summary, extraction: c.extraction }));
       const refined = deps.refine ? await deps.refine(cands) : await refineFundingWithLlm(cands, await createLlm(), getConfig().MODEL_FAST, deps.signal ?? AbortSignal.timeout(30_000));
       const verdict = new Map<FundingRow, FundingExtraction | null>();
-      fresh.forEach((c, i) => verdict.set(c, refined[i] ?? null));
-      rows = candidates.flatMap((c) => {
+      fresh.forEach((c, i) => {
+        const r = refined[i] ?? null;
+        verdict.set(c, r);
+        // The same object back means the model gave no answer for it: nothing to remember.
+        if (r !== c.extraction) saveVerdict(db, c.item.url, r, nowIso);
+      });
+      rows = rows.flatMap((c) => {
         if (!verdict.has(c)) return [c];
         const r = verdict.get(c);
         return r ? [{ ...c, extraction: r }] : [];
@@ -121,6 +135,11 @@ async function doRefresh(db: DatabaseSync, deps: RefreshDeps): Promise<RefreshRe
   } catch {
     /* refinement is best-effort */
   }
+  // An article already stored under another company name or round is the same round, not a second one.
+  rows = rows.filter((c) => {
+    const ids = startupIdsForUrl(db, c.item.url);
+    return !ids.length || ids.includes(idOf(c));
+  });
   const startups = upsertStartups(db, rows, nowIso);
 
   prune(db, Date.parse(nowIso));
