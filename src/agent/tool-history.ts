@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { getClock } from "../clock.js";
 import { getTool } from "../tools/registry.js";
 import { newId } from "../util/ids.js";
+import { redactDeep, redactSecrets } from "../util/redact.js";
 
 /** A tool call as the loop reports it (AgentLoopResult.toolCalls) and as it is persisted. */
 export type StoredToolCall = {
@@ -43,12 +44,12 @@ export function saveToolResults(db: DatabaseSync, turnId: string, calls: StoredT
     if (c.duplicate) continue;
     let input: string | null = null;
     try {
-      input = cap(JSON.stringify(c.input ?? null), MAX_STORED_INPUT);
+      input = cap(JSON.stringify(redactDeep(c.input ?? null)), MAX_STORED_INPUT);
     } catch {
       /* unserialisable input: store none */
     }
     try {
-      stmt.run(newId("tr"), turnId, c.id, c.name, c.label ?? null, input, cap(c.content ?? "", MAX_STORED_CONTENT), c.error ?? null, at);
+      stmt.run(newId("tr"), turnId, c.id, c.name, c.label ? redactSecrets(c.label) : null, input, cap(redactSecrets(c.content ?? ""), MAX_STORED_CONTENT), c.error ?? null, at);
     } catch {
       /* e.g. the turn row was removed meanwhile */
     }
@@ -65,7 +66,7 @@ type Row = { name: string; label: string | null; content: string; created_at: st
 export function renderRecentToolResults(
   db: DatabaseSync,
   conversationId: string,
-  opts: { maxTurns?: number; maxChars?: number } = {},
+  opts: { maxTurns?: number; maxChars?: number; /** Tools whose old results must not be shown. */ excludeTools?: readonly string[]; /** The turn being regenerated. */ excludeTurnId?: string } = {},
 ): string | undefined {
   const maxTurns = opts.maxTurns ?? 2;
   const maxChars = opts.maxChars ?? 3000;
@@ -73,10 +74,10 @@ export function renderRecentToolResults(
     db
       .prepare(
         `SELECT t.id FROM turns t
-         WHERE t.conversation_id = ? AND EXISTS (SELECT 1 FROM tool_results r WHERE r.turn_id = t.id AND r.error IS NULL)
+         WHERE t.conversation_id = ? AND t.id != ? AND EXISTS (SELECT 1 FROM tool_results r WHERE r.turn_id = t.id AND r.error IS NULL)
          ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?`,
       )
-      .all(conversationId, maxTurns) as { id: string }[]
+      .all(conversationId, opts.excludeTurnId ?? "", maxTurns) as { id: string }[]
   ).map((r) => r.id);
   if (turnIds.length === 0) return undefined;
 
@@ -89,7 +90,7 @@ export function renderRecentToolResults(
 
   const usable = rows.filter((r) => {
     const def = getTool(r.name);
-    if (!def || def.effect === "write") return false;
+    if (!def || def.effect === "write" || opts.excludeTools?.includes(r.name)) return false;
     if (def.isSearch && now - new Date(r.created_at).getTime() > SEARCH_MAX_AGE_MS) return false;
     return !!r.content.trim();
   });

@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { api, type MemoryEvent } from "../api";
 import type { ApprovalData, SearchCardData, Toast } from "./types";
 import { Bookmark, Calc, Check, Chevron, Close, FileIcon, Globe, Memory, Page, Spinner, Wrench } from "./icons";
-import { approvalLines, statusNote, statusPhrase, toolMeta, type ToolIconKey } from "./tools";
+import { approvalLines, approvalWording, statusNote, statusPhrase, toolMeta, type ToolIconKey } from "./tools";
 import { fmtMs, hostOf } from "./markdown";
 
 /** Generic expandable tool card (header button + animated body). */
@@ -186,12 +186,12 @@ export function ApprovalCard({ approval, toast }: { approval: ApprovalData; toas
   const mm = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
   const lines = approvalLines(approval.queries, approval.actions);
   const persistent = lines.some((l) => l.persistent);
-  const allPersistent = lines.length > 0 && lines.every((l) => l.persistent);
+  const words = approvalWording(lines);
   const title = pending && !expired
-    ? persistent ? "Change your memory?" : "Allow this action?"
+    ? words.title
     : expired ? "Approval expired" : approval.status === "approved" ? "Approved" : "Declined";
   return (
-    <div className="ap" data-status={expired ? "expired" : approval.status} data-persistent={persistent ? "" : undefined} role="group" aria-label={persistent ? "Memory change needs approval" : "Approval needed"}>
+    <div className="ap" data-status={expired ? "expired" : approval.status} data-persistent={persistent ? "" : undefined} role="group" aria-label={persistent ? "Change needs approval" : "Approval needed"}>
       <div className="ap__head">
         <span className="ap__title">{title}</span>
         {pending && !expired && <span className="ap__timer" aria-live="off">Auto-declines in {mm}</span>}
@@ -208,11 +208,11 @@ export function ApprovalCard({ approval, toast }: { approval: ApprovalData; toas
           </li>
         ))}
       </ul>
-      {pending && !expired && persistent && <p className="ap__warn">This changes what Minimi remembers about you in future chats.</p>}
+      {pending && !expired && persistent && <p className="ap__warn">{words.warning}</p>}
       {pending && !expired && (
         <div className="ap__actions">
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void answer(false)}>Decline</button>
-          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void answer(true)}>{allPersistent ? "Save to memory" : "Approve"}</button>
+          <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void answer(true)}>{words.confirm}</button>
         </div>
       )}
       {expired && <p className="tc__note">{persistent ? "No answer in time, so nothing was saved." : "No answer in time, so the agent continued without it."}</p>}

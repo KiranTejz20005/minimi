@@ -111,7 +111,7 @@ export function htmlToText(html: string): string {
       i = end + 1;
       continue;
     }
-    out.push(name && BLOCK_ELEMENTS.has(name) && (closing || name === "br") ? "\n" : " ");
+    out.push(closing && (name === "td" || name === "th") ? " | " : name && BLOCK_ELEMENTS.has(name) && (closing || name === "br") ? "\n" : " ");
     i = gt + 1;
   }
   return cleanText(decodeEntities(out.join("")));
@@ -148,10 +148,25 @@ export function isSafeForDom(html: string): boolean {
   return true;
 }
 
+/**
+ * textContent glues table cells together ("PlanPriceStorage"). Put a separator between cells and a line break after rows
+ * before extracting, so a pricing table stays readable. Only touches rows; linear in the number of cells.
+ */
+function keepTableStructure(document: Document): void {
+  for (const row of Array.from(document.querySelectorAll("tr"))) {
+    const cells = Array.from(row.children).filter((c) => /^(td|th)$/i.test(c.tagName));
+    cells.forEach((c, i) => {
+      if (i < cells.length - 1) c.appendChild(document.createTextNode(" | "));
+    });
+    cells.at(-1)?.appendChild(document.createTextNode("\n"));
+  }
+}
+
 function readabilityText(html: string): { title?: string; text: string } | null {
   if (!isSafeForDom(html)) return null;
   try {
     const { document } = parseHTML(html);
+    keepTableStructure(document as unknown as Document);
     const reader = new Readability(document as unknown as Document, { maxElemsToParse: MAX_ELEMS, charThreshold: 200 });
     const article = reader.parse();
     if (!article) return null;

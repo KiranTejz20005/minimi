@@ -28,11 +28,16 @@ function foreignMagic(b: Uint8Array): string | null {
 
 /** Strict UTF-8 decode + no NUL + not mostly control characters. Returns the text (BOM stripped). */
 export function decodeTextStrict(bytes: Uint8Array): string {
-  if (bytes.includes(0)) throw new FileRejected("not_text", "Only text, CSV, PDF and XLSX files are supported (binary data / NUL bytes found).");
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : null;
+  if (!utf16 && bytes.includes(0)) throw new FileRejected("not_text", "Only text, CSV, PDF and XLSX files are supported (binary data / NUL bytes found).");
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    text = new TextDecoder(utf16 ?? "utf-8", { fatal: true }).decode(bytes);
   } catch {
+    // Excel and older Windows programs save CSV/TXT as windows-1252. Mostly-Latin text only: other old encodings would turn to gibberish.
+    const high = bytes.reduce((n, b) => n + (b > 127 ? 1 : 0), 0);
+    const control = bytes.some((b) => b < 32 && b !== 9 && b !== 10 && b !== 13);
+    if (!utf16 && !control && high / bytes.length <= 0.3) return new TextDecoder("windows-1252").decode(bytes);
     throw new FileRejected("not_text", "The file is not valid UTF-8 text. Re-save it as UTF-8 (or upload a PDF/XLSX).");
   }
   const sample = text.slice(0, 8192);

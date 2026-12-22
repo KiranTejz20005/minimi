@@ -1,6 +1,7 @@
 import type { Tool } from "@anthropic-ai/sdk/resources/messages/messages.mjs";
 import { z } from "zod";
 import { ApiError, esc, getJson } from "./http-json.js";
+import { findPlaces } from "./library/places.js";
 import { ToolInputError, type ToolDefinition } from "./types.js";
 
 /** Current weather and a short forecast for a named place. Open-Meteo: free, no API key. */
@@ -28,7 +29,6 @@ const inputSchema = z.object({
 });
 type Input = z.infer<typeof inputSchema>;
 
-type Geo = { results?: { name: string; admin1?: string; country?: string; latitude: number; longitude: number; timezone?: string }[] };
 type Forecast = {
   timezone?: string;
   current?: { time?: string; temperature_2m?: number; apparent_temperature?: number; relative_humidity_2m?: number; wind_speed_10m?: number; weather_code?: number; precipitation?: number };
@@ -47,6 +47,9 @@ const sky = (code: number | undefined) => (code === undefined ? "unknown" : (WMO
 
 export const weatherTool: ToolDefinition<Input> = {
   name: "get_weather",
+  title: "Weather",
+  about: "current weather and forecast",
+  category: "world",
   schema: WEATHER_TOOL,
   effect: "read",
   approval: "network",
@@ -63,13 +66,10 @@ export const weatherTool: ToolDefinition<Input> = {
   dedupeKey: (i) => `${i.location.toLowerCase()}|${i.days ?? 3}|${i.units ?? "metric"}`,
   run: async (input, ctx) => {
     try {
-      const geo = await getJson<Geo>(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(input.location)}&count=1&language=en&format=json`,
-        ctx.signal,
-      );
-      const place = geo.results?.[0];
+      const { places, error } = await findPlaces(input.location, ctx.signal);
+      const place = places[0];
       if (!place) {
-        const msg = `could not find a place called "${input.location}"`;
+        const msg = error ?? `could not find a place called "${input.location}"`;
         return { content: `<weather location="${esc(input.location)}" error="${esc(msg)}"/>`, error: msg };
       }
       const imperial = input.units === "imperial";

@@ -147,6 +147,8 @@ function parseDateToken(text: string, zone: ResolvedZone): Parsed {
       const d = r.start.get("day");
       if (y && mo && d) {
         if (r.start.isCertain("hour")) {
+          // "3pm EST": the zone in the text wins over the default one.
+          if (r.start.isCertain("timezoneOffset")) return { dt: DateTime.fromJSDate(r.start.date(), { zone: zone.zone }), hasTime: true };
           const dt = DateTime.fromObject(
             { year: y, month: mo, day: d, hour: r.start.get("hour") ?? 0, minute: r.start.get("minute") ?? 0 },
             { zone: zone.zone },

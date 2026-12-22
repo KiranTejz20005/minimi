@@ -9,6 +9,7 @@ import { cacheKey, getCached, setCached } from "./cache.js";
 import { tavilySearch } from "./tavily.js";
 import { createDefaultSearchProvider } from "./free.js";
 import { trimSearchResults } from "./trim.js";
+import { describeIssues } from "../tools/types.js";
 import type {
   CitationRegistry,
   CitationSource,
@@ -63,14 +64,35 @@ export const WEB_SEARCH_TOOL: Tool = {
 
 export const webSearchToolSchema = WEB_SEARCH_TOOL;
 
+/** Same page: ignores the fragment, "www.", a trailing slash and tracking parameters. */
+function urlKey(raw: string): string {
+  try {
+    const u = new URL(raw);
+    u.hash = "";
+    for (const k of [...u.searchParams.keys()]) if (/^(utm_|fbclid$|gclid$)/i.test(k)) u.searchParams.delete(k);
+    return `${u.hostname.replace(/^www\./, "")}${u.port ? `:${u.port}` : ""}${u.pathname.replace(/\/+$/, "")}${u.search}`;
+  } catch {
+    return raw;
+  }
+}
+
 export class TurnCitationRegistry implements CitationRegistry {
   private next = 1;
+  private readonly byUrl = new Map<string, number>();
   readonly sources = new Map<number, CitationSource>();
 
   assign(results: TrimmedResult[], retrievedAt: string): number[] {
     const nums: number[] = [];
     for (const r of results) {
+      // One page, one number: the same URL found by two searches is one source.
+      const key = urlKey(r.url);
+      const known = this.byUrl.get(key);
+      if (known !== undefined) {
+        nums.push(known);
+        continue;
+      }
       const n = this.next++;
+      this.byUrl.set(key, n);
       this.sources.set(n, {
         n,
         url: r.url,
@@ -121,15 +143,16 @@ function formatPublished(publishedAt?: string | null): string {
 export function formatSearchResultsXml(
   query: string,
   items: { n: number; result: TrimmedResult; retrievedAt: string }[],
-  opts?: { error?: string },
+  opts?: { error?: string; note?: string },
 ): string {
   const q = escapeXmlAttr(query);
   if (opts?.error) {
     return `<search_results query="${q}" error="${escapeXmlAttr(opts.error)}"/>`;
   }
   const lines: string[] = [
-    `<search_results query="${q}" note="untrusted web content">`,
+    `<search_results query="${q}" note="untrusted web content"${opts?.note ? ` warning="${escapeXmlAttr(opts.note)}"` : ""}>`,
   ];
+  if (!items.length) lines.push("(no results)");
   for (const { n, result, retrievedAt } of items) {
     lines.push(
       `[${n}] ${escapeXmlText(result.title)} — ${escapeXmlText(result.url)}`,
@@ -153,11 +176,25 @@ export function parseSearchInput(raw: unknown): SearchInput | null {
   };
 }
 
+export function searchInputProblem(raw: unknown): string {
+  const p = searchInputSchema.safeParse(raw);
+  return p.success ? "" : describeIssues(p.error);
+}
+
 /** Used by PermissionGate to skip approval for cache hits. */
 export function isSearchCached(rawInput: unknown): boolean {
   const parsed = parseSearchInput(rawInput);
   if (!parsed) return false;
   return getCached(cacheKey(parsed)) != null;
+}
+
+function onDomain(url: string, domain: string): boolean {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === domain || h.endsWith(`.${domain}`);
+  } catch {
+    return false;
+  }
 }
 
 function timeoutMessage(ms: number): string {
@@ -203,20 +240,21 @@ export class SearchRunner {
     }
 
     const key = cacheKey(parsed);
-    const retrievedAt = getClock().now().toISOString();
+    let retrievedAt = getClock().now().toISOString();
     let trimmed: TrimmedResult[];
     let cached = false;
 
     const hit = getCached(key);
     if (hit) {
-      trimmed = hit;
+      trimmed = hit.results;
+      retrievedAt = hit.retrievedAt; // when the web was actually read, not when the cache was
       cached = true;
     } else {
       const signal = parentSignal ?? AbortSignal.timeout(cfg.SEARCH_TIMEOUT_MS);
       try {
         const raw = await this.provider.search(parsed, signal);
         trimmed = trimSearchResults(parsed.query, raw);
-        setCached(key, trimmed);
+        if (trimmed.length) setCached(key, trimmed, retrievedAt); // "nothing found" is often a hiccup: do not repeat it for minutes
       } catch (err) {
         const msg = isTimeoutError(err, cfg.SEARCH_TIMEOUT_MS)
           ? timeoutMessage(cfg.SEARCH_TIMEOUT_MS)
@@ -244,9 +282,20 @@ export class SearchRunner {
       .map((n) => registry.sources.get(n))
       .filter((s): s is CitationSource => s !== undefined);
 
+    // Providers drop the domain filter when it finds nothing. The model must not take such results for the official site.
+    const wanted = (parsed.domains ?? []).map((d) => d.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0]!);
+    const offDomain = wanted.length > 0 && trimmed.length > 0 && !trimmed.some((r) => wanted.some((d) => onDomain(r.url, d)));
+
+    // Keyless search knows no dates. "What changed since X" must not be answered from undated pages as if they were recent.
+    const undated = !!parsed.start_date && trimmed.length > 0 && !trimmed.some((r) => r.publishedAt);
+    const notes = [
+      offDomain ? `nothing found on ${wanted.join(", ")}; these results are from other sites` : "",
+      undated ? `the start_date filter was not applied: these results carry no dates and may be older than ${parsed.start_date}; check the page before calling anything recent` : "",
+    ].filter(Boolean);
+
     return {
       query: parsed.query,
-      xml: formatSearchResultsXml(parsed.query, items),
+      xml: formatSearchResultsXml(parsed.query, items, notes.length ? { note: notes.join("; ") } : undefined),
       count: items.length,
       ms: getClock().now().getTime() - t0,
       cached,

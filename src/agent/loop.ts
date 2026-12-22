@@ -19,6 +19,7 @@ import {
   type ToolContext,
   type ToolExecResult,
 } from "../tools/registry.js";
+import type { ToolErrorKind } from "../tools/types.js";
 import { looksLikeToolMarkup, parseTextToolCalls, stripToolMarkup } from "./text-tool-calls.js";
 import { PermissionGate, type ApprovalAction, type ApprovalMode } from "./permissions.js";
 
@@ -36,6 +37,11 @@ export interface LoopCallbacks {
     /** Answered from an identical call earlier in this turn (nothing was re-run). */
     duplicate?: true;
   }) => void;
+  /**
+   * Text already sent through onToken was the lead-in to a tool call ("Let me check..."), not the answer: drop what has been
+   * shown so far. The answer follows as fresh onToken calls.
+   */
+  onAnswerReset?: () => void;
   onToolStart?: (tools: { id: string; tool: string; label: string }[]) => void;
   onToolDone?: (payload: {
     id: string;
@@ -71,6 +77,7 @@ export type ToolTracePayload = {
   label: string;
   ms: number;
   error?: string;
+  errorKind?: ToolErrorKind;
   duplicate?: true;
   declined?: true;
 };
@@ -102,7 +109,9 @@ export interface AgentLoopResult {
   searches: number;
   toolCalls: ExecutedToolCall[];
   /** Which budget forced the final answer, if any. */
-  budget?: "steps" | "tool_calls";
+  budget?: "steps" | "tool_calls" | "time" | "no_progress";
+  /** Model requests made, including retries and continuations. */
+  llmCalls: number;
   /** Provider-reported token totals for the turn; null when the provider reported none. */
   usage: TokenUsage | null;
   /** The same per step (continuations and retries count toward their step), in step order. */
@@ -118,7 +127,22 @@ export type LoopLimits = {
   maxParallel?: number;
   /** Pause before the single retry of a transient LLM failure. Default 300ms. */
   llmRetryDelayMs?: number;
+  /** Wall-clock budget for the turn, approval waits excluded. Default: MAX_TURN_MS. */
+  maxTurnMs?: number;
+  /** Longest silence of a model stream. Default: LLM_IDLE_TIMEOUT_MS. */
+  llmIdleMs?: number;
 };
+
+function sumUsage(a: TokenUsage | undefined, b: TokenUsage): TokenUsage {
+  const cached = (a?.cachedInputTokens ?? 0) + (b.cachedInputTokens ?? 0);
+  const written = (a?.cacheWriteInputTokens ?? 0) + (b.cacheWriteInputTokens ?? 0);
+  return {
+    inputTokens: (a?.inputTokens ?? 0) + b.inputTokens,
+    outputTokens: (a?.outputTokens ?? 0) + b.outputTokens,
+    ...(a?.cachedInputTokens !== undefined || b.cachedInputTokens !== undefined ? { cachedInputTokens: cached } : {}),
+    ...(written > 0 ? { cacheWriteInputTokens: written } : {}),
+  };
+}
 
 function toolResultBlocks(
   calls: { id: string; content: string }[],
@@ -177,6 +201,41 @@ export function classifyLlmError(err: unknown): "transient" | "fatal" {
   return "fatal";
 }
 
+const THINKING_IDLE_FACTOR = 4;
+
+/** Passes a stream through, failing with a (transient) timeout when nothing arrives for `ms`; `cancel` then stops the request. */
+async function* withIdleTimeout<T extends { type: string }>(stream: AsyncIterable<T>, idleMs: number, cancel: () => void): AsyncIterable<T> {
+  const it = stream[Symbol.asyncIterator]();
+  let finished = false;
+  let ms = idleMs;
+  try {
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const idle = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`LLM stream timed out: no data for ${Math.round(ms / 1000)}s`)), ms);
+      });
+      const next = it.next();
+      next.catch(() => {}); // abandoned on timeout; its later rejection is not an error of ours
+      const r = await Promise.race([next, idle]).finally(() => clearTimeout(timer));
+      if (r.done) {
+        finished = true;
+        return;
+      }
+      // Models think without sending anything; silence then is not a dropped connection.
+      ms = r.value.type === "thinking_started" ? idleMs * THINKING_IDLE_FACTOR : idleMs;
+      yield r.value;
+    }
+  } finally {
+    if (!finished) {
+      cancel();
+      void it.return?.(undefined)?.catch?.(() => {});
+    }
+  }
+}
+
+/** Text held back at the start of a step: a short lead-in to a tool call should not flash up as if it were the answer. */
+const LEAD_IN_CHARS = 80;
+
 async function consumeStream(
   stream: AsyncIterable<LLMEvent>,
   callbacks: LoopCallbacks,
@@ -185,6 +244,8 @@ async function consumeStream(
   hold = false,
   /** Set once any token reached the client, so a failed step is not retried (it would duplicate text). */
   progress: { emitted: boolean } = { emitted: false },
+  /** Characters to hold back before streaming live (0 = stream from the first token). */
+  leadIn = 0,
 ): Promise<StepOutput> {
   let buffered = "";
   let thinking = "";
@@ -192,10 +253,22 @@ async function consumeStream(
   // Live streaming holds back anything from a "<" onward until we know it is not a tool call written as text.
   let pending = "";
   let markupSeen = false;
-  const emit = (t: string) => {
+  let held = "";
+  let holding = leadIn > 0;
+  const send = (t: string) => {
     if (!t) return;
     progress.emitted = true;
     callbacks.onToken?.(t);
+  };
+  const emit = (t: string) => {
+    if (!holding) return send(t);
+    held += t;
+    if (held.length >= leadIn) release();
+  };
+  const release = () => {
+    holding = false;
+    send(held);
+    held = "";
   };
   const feed = (delta: string) => {
     pending += delta;
@@ -251,8 +324,9 @@ async function consumeStream(
         if (statusText) callbacks.onStatus?.(statusText);
       } else if (emitAsAnswer) {
         if (!markupSeen) emit(pending); // flush a held "<..." tail that turned out to be plain text
+        if (holding && !markupSeen) release();
       } else if (buffered && !hold && !looksLikeToolMarkup(buffered, toolNames)) {
-        for (const ch of buffered) emit(ch);
+        emit(buffered);
       }
 
       return { content: ev.content, text: combined, emitted: progress.emitted, stopReason: ev.stopReason, usage: ev.usage };
@@ -269,6 +343,16 @@ type StepOutput = {
   stopReason: string | null;
   usage?: TokenUsage;
 };
+
+/** The reply is incomplete: output limit reached or connection dropped. */
+const isCut = (stopReason: string | null) => stopReason === "max_tokens" || stopReason === "interrupted";
+
+const REFUSAL_TEXT = "The model declined to answer this request. Try rephrasing it, or choose another model.";
+/** Asked for in the prompt because current Claude models reject a forced tool choice; if the model still does not search, the loop does. */
+const FORCE_SEARCH_NOTE =
+  "(This question depends on current information. Call web_search before answering, together with any other tools you need.)";
+
+const hasThinking = (content: AssistantBlock) => Array.isArray(content) && content.some((b) => b.type === "thinking" || b.type === "redacted_thinking");
 
 // ---- output-limit recovery --------------------------------------------------------------------------
 const CONTINUE_PROMPT = "Continue exactly where you stopped.";
@@ -389,6 +473,12 @@ export async function runAgentLoop(opts: {
   forceSearch?: string | (() => Promise<string>);
   /** Settings > Preferences > Web search off: the model is not offered web_search. */
   disableWebSearch?: boolean;
+  /** Other tools the user's settings switch off. Neither offered to the model nor executed if it asks anyway. */
+  disabledTools?: string[];
+  /** Turns memory tools must not return (the one being answered, the one being regenerated). */
+  excludeTurnIds?: readonly string[];
+  /** The user's IANA time zone. */
+  tz?: string;
   /** Composer approval mode (default "auto"). Without a requestApproval callback nothing can be asked, so it is moot. */
   approvalMode?: ApprovalMode;
   /** Attribute tool writes (save_memory) to this turn / conversation. */
@@ -405,7 +495,15 @@ export async function runAgentLoop(opts: {
   const signal = opts.signal;
   const callbacks = opts.callbacks ?? {};
   const registry = new TurnCitationRegistry();
-  const messages = [...opts.messages];
+  const messages = opts.forceSearch ? withNote(opts.messages, FORCE_SEARCH_NOTE) : [...opts.messages];
+  const maxTurnMs = opts.limits?.maxTurnMs ?? cfg.MAX_TURN_MS;
+  const idleMs = opts.limits?.llmIdleMs ?? cfg.LLM_IDLE_TIMEOUT_MS;
+  const startedAt = Date.now();
+  let approvalWaitMs = 0;
+  let llmCalls = 0;
+  let stalledSteps = 0;
+  const disabled = new Set([...(opts.disabledTools ?? []), ...(opts.disableWebSearch ? ["web_search"] : [])]);
+  const offeredTools = disabled.size ? AGENT_TOOLS.filter((t) => !disabled.has(t.name)) : AGENT_TOOLS;
   let answer = "";
   let steps = 0;
   let toolCallsUsed = 0;
@@ -420,10 +518,14 @@ export async function runAgentLoop(opts: {
     signal,
     turnId: opts.turnId,
     conversationId: opts.conversationId,
+    excludeTurnIds: opts.excludeTurnIds,
+    tz: opts.tz,
+    disabledTools: disabled,
     counts: {},
   };
-  // Policy comes from each tool's definition (permissions.ts). Without a requestApproval callback nothing can be asked.
-  const gate = new PermissionGate(!!callbacks.requestApproval, callbacks.requestApproval ? (opts.approvalMode ?? "auto") : "full", toolCtx);
+  // Policy comes from each tool's definition (permissions.ts). A caller that names a mode but cannot ask gets refusals for
+  // gated calls, never silent approval; only a caller that names none and cannot ask (scripts, evals) runs ungated.
+  const gate = new PermissionGate(!!callbacks.requestApproval, opts.approvalMode ?? (callbacks.requestApproval ? "auto" : "full"), toolCtx);
   const isSearchTool = (name: string) => !!getTool(name)?.isSearch;
   const throwIfAborted = () => {
     if (signal?.aborted) throw abortError();
@@ -436,8 +538,7 @@ export async function runAgentLoop(opts: {
   const usageByStep = new Map<number, TokenUsage>();
   const addUsage = (step: number, u: TokenUsage | undefined) => {
     if (!u) return;
-    const cur = usageByStep.get(step) ?? { inputTokens: 0, outputTokens: 0 };
-    usageByStep.set(step, { inputTokens: cur.inputTokens + u.inputTokens, outputTokens: cur.outputTokens + u.outputTokens });
+    usageByStep.set(step, sumUsage(usageByStep.get(step), u));
   };
 
   /** One model step. A transient failure is retried once, but only while nothing has reached the client. */
@@ -446,11 +547,15 @@ export async function runAgentLoop(opts: {
     emitAsAnswer: boolean,
     hold: boolean,
     cbs: LoopCallbacks = callbacks,
+    leadIn = 0,
   ): Promise<StepOutput> => {
     for (let attempt = 0; ; attempt++) {
       const progress = { emitted: false };
+      llmCalls += 1;
       try {
-        return await consumeStream(opts.llm.stream(req), cbs, emitAsAnswer, hold, progress);
+        const idle = new AbortController();
+        const stream = opts.llm.stream({ ...req, signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal });
+        return await consumeStream(withIdleTimeout(stream, idleMs, () => idle.abort()), cbs, emitAsAnswer, hold, progress, leadIn);
       } catch (err) {
         throwIfAborted();
         if (attempt >= 1 || progress.emitted || classifyLlmError(err) !== "transient") throw err;
@@ -465,8 +570,8 @@ export async function runAgentLoop(opts: {
    * `partial` (already streamed) stopped at the output limit: ask once for the rest, without tools, and stream it onto
    * the same answer. Still cut off (or the request fails): keep what we have and append a visible note.
    */
-  const continueAnswer = async (partial: string, history: MessageParam[], step: number): Promise<string> => {
-    callbacks.onStatus?.("The answer reached the length limit - continuing it");
+  const continueAnswer = async (partial: string, history: MessageParam[], step: number, reason: string | null): Promise<string> => {
+    callbacks.onStatus?.(reason === "interrupted" ? "The connection dropped mid-answer - continuing it" : "The answer reached the length limit - continuing it");
     callbacks.onTruncation?.({ step, kind: "answer", action: "continue" });
     const trimmer = overlapTrimmer(partial, (t) => callbacks.onToken?.(t));
     let stillCut = true;
@@ -475,6 +580,7 @@ export async function runAgentLoop(opts: {
         {
           system: opts.system,
           messages: [...history, { role: "assistant", content: partial }, { role: "user", content: CONTINUE_PROMPT }],
+          withheldTools: offeredTools,
           model,
           signal,
         },
@@ -483,7 +589,7 @@ export async function runAgentLoop(opts: {
         { ...callbacks, onToken: trimmer.feed },
       );
       addUsage(step, r.usage);
-      stillCut = r.stopReason === "max_tokens";
+      stillCut = isCut(r.stopReason);
     } catch {
       throwIfAborted();
     }
@@ -500,28 +606,35 @@ export async function runAgentLoop(opts: {
   for (let step = 1; step <= maxSteps; step++) {
     steps = step;
     const toolCapHit = toolCallsUsed >= maxToolCalls;
-    const withholdTools = step === maxSteps || toolCapHit;
+    const timeUp = step > 1 && Date.now() - startedAt - approvalWaitMs >= maxTurnMs;
+    const noProgress = stalledSteps >= 2;
+    const withholdTools = step === maxSteps || toolCapHit || timeUp || noProgress;
     if (withholdTools && step > 1) {
-      budget = toolCapHit ? "tool_calls" : "steps";
+      budget = toolCapHit ? "tool_calls" : timeUp ? "time" : noProgress ? "no_progress" : "steps";
       callbacks.onStatus?.(
-        toolCapHit
-          ? "Tool call limit reached for this turn - answering with what I have"
-          : "Step limit reached - answering with what I have",
+        {
+          tool_calls: "Tool call limit reached for this turn - answering with what I have",
+          time: "Time limit reached for this turn - answering with what I have",
+          no_progress: "Repeated calls bring nothing new - answering with what I have",
+          steps: "Step limit reached - answering with what I have",
+        }[budget],
       );
     }
     const mustSearch = step === 1 && !!opts.forceSearch && !withholdTools;
     const req = {
       system: opts.system,
       messages,
-      tools: withholdTools ? undefined : opts.disableWebSearch ? AGENT_TOOLS.filter((t) => t.name !== "web_search") : AGENT_TOOLS,
+      tools: withholdTools ? undefined : offeredTools,
+      ...(withholdTools ? { withheldTools: offeredTools } : {}),
       forceTool: mustSearch,
       forceToolName: mustSearch ? "web_search" : undefined,
       model,
       signal,
     };
 
-    const emitLive = withholdTools || step > 1;
-    const first = await streamStep(req, emitLive, mustSearch);
+    // Every step streams live, except one whose tool-less answer would be thrown away for a forced search.
+    const emitLive = !mustSearch;
+    const first = await streamStep(req, emitLive, mustSearch, callbacks, withholdTools ? 0 : LEAD_IN_CHARS);
     throwIfAborted();
     addUsage(step, first.usage);
     let { content, text, stopReason } = first;
@@ -530,21 +643,28 @@ export async function runAgentLoop(opts: {
 
     // A tool call cut off mid-arguments (output limit) is never run: the step is asked once more, then the call is dropped.
     const cutToolCall = () =>
-      stopReason === "max_tokens" && !withholdTools && (calls.length > 0 || looksLikeToolMarkup(text, toolNames()));
+      isCut(stopReason) && !withholdTools && (calls.length > 0 || looksLikeToolMarkup(text, toolNames()));
     if (cutToolCall()) {
       callbacks.onStatus?.("A tool call was cut off at the length limit - retrying the step");
       callbacks.onTruncation?.({ step, kind: "tool_call", action: "retry" });
       // The cut-off reply is not kept in the history (no tool_use without its result); the note goes to this retry only.
-      // Text that already streamed live is not streamed a second time.
-      const again = await streamStep({ ...req, messages: withNote(messages, TOOL_CUT_NOTE) }, emitLive && !emittedLive, mustSearch);
+      // What already streamed was the lead-in to a call that never ran: withdraw it, the retry streams from scratch.
+      if (emittedLive) callbacks.onAnswerReset?.();
+      emittedLive = false;
+      const noted = withNote(messages, TOOL_CUT_NOTE);
+      const again = await streamStep({ ...req, messages: noted }, emitLive, mustSearch, callbacks, LEAD_IN_CHARS);
       throwIfAborted();
       addUsage(step, again.usage);
       ({ content, text, stopReason } = again);
-      emittedLive ||= again.emitted;
+      // Thinking blocks are only valid in the conversation that produced them, so then the note has to stay.
+      if (hasThinking(content)) messages.splice(0, messages.length, ...noted);
+      emittedLive = again.emitted;
       calls = extractToolCalls(content);
       if (cutToolCall()) {
         callbacks.onStatus?.("The tool call was cut off again - answering without it");
         callbacks.onTruncation?.({ step, kind: "tool_call", action: "gave_up" });
+        if (emittedLive) callbacks.onAnswerReset?.();
+        emittedLive = false;
         content = [];
         calls = [];
         text = "";
@@ -552,7 +672,25 @@ export async function runAgentLoop(opts: {
       }
     }
 
-    if (mustSearch && calls.length === 0) {
+    if (stopReason === "refusal") {
+      if (emittedLive) callbacks.onAnswerReset?.();
+      answer = REFUSAL_TEXT;
+      callbacks.onToken?.(answer);
+      break;
+    }
+
+    // "Must search" means a search, not just any tool call: other tools the model chose run alongside it.
+    const wantsSearch = mustSearch && !calls.some((c) => c.name === "web_search");
+    if (wantsSearch && calls.length > 0) {
+      const query = typeof opts.forceSearch === "function" ? await opts.forceSearch() : opts.forceSearch!;
+      const use = { type: "tool_use" as const, id: `forced_${Date.now().toString(36)}`, name: "web_search", input: { query } as unknown };
+      // Before the model's own calls, so the per-step limit can never cut the search off.
+      const blocks = typeof content === "string" ? [{ type: "text" as const, text: content }] : [...content];
+      const at = blocks.findIndex((b) => b.type === "tool_use");
+      blocks.splice(at < 0 ? blocks.length : at, 0, use as never);
+      content = blocks as typeof content;
+      calls = extractToolCalls(content);
+    } else if (wantsSearch) {
       const query =
         typeof opts.forceSearch === "function" ? await opts.forceSearch() : opts.forceSearch!;
       content = [
@@ -580,6 +718,7 @@ export async function runAgentLoop(opts: {
         content = [...(leaked.rest ? [{ type: "text" as const, text: leaked.rest }] : []), ...uses];
         calls = extractToolCalls(content);
         text = leaked.rest;
+        if (text.trim()) callbacks.onStatus?.(text.trim());
       }
     }
 
@@ -590,14 +729,15 @@ export async function runAgentLoop(opts: {
       const markupAnswer = looksLikeToolMarkup(text, toolNames());
       answer = markupAnswer ? stripToolMarkup(text, listTools().map((t) => t.schema)) : text;
       if (markupAnswer && !emittedLive && answer.trim()) callbacks.onToken?.(answer);
-      if (stopReason === "max_tokens" && !markupAnswer && answer.trim()) {
-        answer = await continueAnswer(answer, messages, step);
+      if (isCut(stopReason) && !markupAnswer && answer.trim()) {
+        answer = await continueAnswer(answer, messages, step, stopReason);
       } else if (calls.length === 0 && text.trim()) {
         messages.push({ role: "assistant", content: content as never });
       }
       break;
     }
     messages.push({ role: "assistant", content: content as never });
+    if (emittedLive) callbacks.onAnswerReset?.(); // what was streamed was the lead-in to these calls
 
     // ---- plan the step: duplicates ride along free, the rest is subject to the step and turn budgets ----
     const firstByKey = new Map<string, Call>();
@@ -626,11 +766,13 @@ export async function runAgentLoop(opts: {
     const pending = gate.callsNeedingPrompt(toRun);
     if (pending.length > 0 && callbacks.requestApproval) {
       let ok = false;
+      const askedAt = Date.now();
       try {
         ok = await raceAbort(callbacks.requestApproval(pending.map((c) => gate.actionFor(c))), signal, false);
       } catch {
         ok = false;
       }
+      approvalWaitMs += Date.now() - askedAt;
       throwIfAborted();
       gate.record(ok, pending);
     }
@@ -704,6 +846,7 @@ export async function runAgentLoop(opts: {
         label: res.label,
         ms: res.ms,
         ...(res.error ? { error: res.error } : {}),
+        ...(res.errorKind ? { errorKind: res.errorKind } : {}),
         ...(res.duplicate ? { duplicate: true as const } : {}),
         ...(res.declined ? { declined: true as const } : {}),
       });
@@ -740,6 +883,12 @@ export async function runAgentLoop(opts: {
         : { id: c.id, content: `<tool_error name="${c.name}" error="${droppedReason}"/>` };
     });
     messages.push(toolResultBlocks(toolMessage));
+    // A step whose every call repeated an earlier one, or was refused before running, taught the model nothing.
+    const learned = toRun.some((c) => {
+      const r = results.get(c.id)!;
+      return !r.duplicate && r.errorKind !== "limit" && r.errorKind !== "disabled" && r.errorKind !== "unknown_tool";
+    });
+    stalledSteps = learned ? 0 : stalledSteps + 1;
   }
 
   if (!answer.trim() && !signal?.aborted) {
@@ -750,13 +899,12 @@ export async function runAgentLoop(opts: {
         content: "Answer the user's question now in plain text, using any tool results above. Do not call tools.",
       },
     ];
-    const retry = await consumeStream(opts.llm.stream({ system: opts.system, messages: history, model, signal }), callbacks, true).catch(
-      () => null,
-    );
+    const retry = await streamStep({ system: opts.system, messages: history, withheldTools: offeredTools, model, signal }, true, false).catch(() => null);
+    throwIfAborted();
     addUsage(steps, retry?.usage);
     const text = retry?.text ?? "";
-    if (text.trim() && retry?.stopReason === "max_tokens") {
-      answer = await continueAnswer(text, history, steps);
+    if (text.trim() && isCut(retry?.stopReason ?? null)) {
+      answer = await continueAnswer(text, history, steps, retry?.stopReason ?? null);
     } else {
       answer = text.trim() ? text : "I couldn't generate an answer this time. Please try again or rephrase the question.";
       if (!text.trim()) callbacks.onToken?.(answer);
@@ -766,10 +914,7 @@ export async function runAgentLoop(opts: {
   const searches = Object.entries(toolCtx.counts).reduce((n, [name, c]) => n + (isSearchTool(name) ? c : 0), 0);
   const stepUsage = [...usageByStep].sort(([a], [b]) => a - b).map(([step, u]) => ({ step, ...u }));
   const usage = stepUsage.length
-    ? stepUsage.reduce((t, u) => ({ inputTokens: t.inputTokens + u.inputTokens, outputTokens: t.outputTokens + u.outputTokens }), {
-        inputTokens: 0,
-        outputTokens: 0,
-      })
+    ? stepUsage.reduce<TokenUsage>((t, { step: _step, ...u }) => sumUsage(t, u), { inputTokens: 0, outputTokens: 0 })
     : null;
-  return { answer, registry, steps, searches, toolCalls: executed, budget, usage, stepUsage };
+  return { llmCalls, answer, registry, steps, searches, toolCalls: executed, budget, usage, stepUsage };
 }

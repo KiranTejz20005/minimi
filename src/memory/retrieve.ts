@@ -1,15 +1,27 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "../clock.js";
-import { bm25Score, BM25_MATCH_THRESHOLD, tokenize } from "./bm25.js";
 import { MemoryStore, type TurnWithContent } from "./store.js";
 import type { TimeRef } from "./temporal.js";
 import { formatDisplayDate, stripDateExpressions } from "./temporal.js";
 import { formatMemoryBlock } from "./format.js";
+import { topicTerms } from "./relevance.js";
+import { MIN_CONFIDENCE, searchTurns } from "./turn-index.js";
 
-const CUE_RE =
-  /\b(asked|told|said|discussed|shortlisted|earlier|previously|your answer|again)\b/i;
+/** Limits on what may be recalled. The turn being answered must always be excluded. */
+export type RecallScope = {
+  excludeTurnIds?: readonly string[];
+  excludeConversationId?: string;
+  projectId?: string | null;
+  /** Minimum share of the topic a turn must cover (0..1). */
+  minConfidence?: number;
+  /** Offer a clear front-runner below the threshold, marked as uncertain. */
+  allowPossible?: boolean;
+  /** Words related to the topic (see TurnSearchOptions.related). */
+  related?: readonly string[];
+  now?: Date;
+};
 
-export type RecalledTurn = TurnWithContent & { score?: number };
+export type RecalledTurn = TurnWithContent & { score?: number; confidence?: number; possible?: true };
 
 export type RetrieverResult =
   | {
@@ -28,32 +40,23 @@ export type RetrieverResult =
     }
   | { status: "none" };
 
-export function retrieve(
-  db: DatabaseSync,
-  message: string,
-  timeRefs: TimeRef[],
-  tz: string,
-  _conversationId?: string,
-): AgentRecall;
-export function retrieve(
-  message: string,
-  timeRefs: TimeRef[],
-  tz: string,
-  clock: Clock,
-  store: MemoryStore,
-): RetrieverResult;
+/**
+ * Look up earlier turns by date and/or topic. WHETHER to look is decided by src/agent/intent.ts, not here.
+ * "hit" = turns that match, "miss" = nothing does, "none" = the request names neither a date nor a topic.
+ */
+export function retrieve(db: DatabaseSync, message: string, timeRefs: TimeRef[], tz: string, scope?: RecallScope): AgentRecall;
+export function retrieve(message: string, timeRefs: TimeRef[], tz: string, clock: Clock, store: MemoryStore): RetrieverResult;
 export function retrieve(
   a: DatabaseSync | string,
   b: string | TimeRef[],
   c: TimeRef[] | string,
   d: string | Clock,
-  e?: string | MemoryStore,
+  e?: RecallScope | MemoryStore,
 ): RetrieverResult | AgentRecall {
   if (typeof a !== "string") {
-  const r = retrieveCore(b as string, c as TimeRef[], d as string, { now: () => new Date() }, new MemoryStore(a));
-    return toAgentRecall(r);
+    return toAgentRecall(retrieveCore(b as string, c as TimeRef[], d as string, new MemoryStore(a), (e as RecallScope | undefined) ?? {}));
   }
-  return retrieveCore(a, b as TimeRef[], c as string, d as Clock, e as MemoryStore);
+  return retrieveCore(a, b as TimeRef[], c as string, e as MemoryStore, { now: (d as Clock).now() });
 }
 
 /** Agent-facing recall shape (legacy `kind` field). */
@@ -67,153 +70,90 @@ export type AgentRecall =
         localDate: string;
         question: string;
         answer: string | null;
+        score?: number;
+        confidence?: number;
+        possible?: true;
       }[];
       otherQuestions: { id: string; time: string; question: string }[];
       dateAdjusted?: boolean;
       dateMismatch?: boolean;
       resolvedLabel: string;
     }
+  | { kind: "none" }
   | { kind: "miss"; resolvedDates: string[]; nearest?: { id: string; localDate: string; question: string } };
 
-function retrieveCore(
-  message: string,
-  timeRefs: TimeRef[],
-  tz: string,
-  _clock: Clock,
-  store: MemoryStore,
-): RetrieverResult {
-  const hasCue = CUE_RE.test(message);
-  const listAllOnDay =
-    /\bwhat did (i|we) ask\b/i.test(message) ||
-    /\bwhat did we talk about\b/i.test(message);
-  const topic = listAllOnDay
-    ? ""
-    : tokenize(stripDateExpressions(message)).join(" ");
-  const lastWeekdayMention = /\blast\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(
-    message,
-  );
-  const explicitCalendarDay =
-    (!lastWeekdayMention &&
-      /\b(on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(
-        message,
-      )) ||
-    /\b\d{1,2}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(message);
+const LISTS_THE_DAY = /\bwhat did (i|we) (ask|talk|discuss|chat|cover)\b(?!.*\b(about|regarding)\s+(?!(yesterday|today|last|on)\b)\w)/i;
 
-  if (timeRefs.length === 0 && !hasCue) {
-    return { status: "none" };
+function retrieveCore(message: string, timeRefs: TimeRef[], tz: string, store: MemoryStore, scope: RecallScope): RetrieverResult {
+  const topic = stripDateExpressions(message);
+  const hasTopic = topicTerms(topic).length > 0 && !(timeRefs.length > 0 && LISTS_THE_DAY.test(message));
+  const excluded = new Set(scope.excludeTurnIds ?? []);
+
+  const byTopic = (start?: string, end?: string, minConfidence = scope.minConfidence ?? MIN_CONFIDENCE): RecalledTurn[] => {
+    const hits = searchTurns(store.db, {
+      query: topic,
+      start,
+      end,
+      excludeTurnIds: scope.excludeTurnIds,
+      excludeConversationId: scope.excludeConversationId,
+      projectId: scope.projectId,
+      minConfidence,
+      allowPossible: scope.allowPossible,
+      related: scope.related,
+      limit: 8,
+      now: scope.now,
+    });
+    // A clearly weaker match next to a strong one is noise, not a second memory.
+    const best = hits[0]?.score ?? 0;
+    const rows = store.turnsByIds(hits.map((h) => h.id));
+    return hits
+      .filter((h) => h.score >= best * 0.7)
+      .flatMap((h) => (rows.has(h.id) ? [{ ...rows.get(h.id)!, score: h.score, confidence: h.confidence, ...(h.possible ? { possible: true as const } : {}) }] : []));
+  };
+  const onDates = (start: string, end: string): RecalledTurn[] =>
+    store
+      .turnsInDateRange(start, end)
+      .filter((t) => !excluded.has(t.id) && t.conversation_id !== scope.excludeConversationId);
+
+  if (!timeRefs.length) {
+    if (!hasTopic) return { status: "none" };
+    const rows = byTopic();
+    if (rows.length) return packHit(rows, true, "topic recall", false, false);
+    return { status: "miss", resolvedLabel: "topic recall", checkedDates: [], nearest: null };
   }
 
-  const resolvedLabel =
-    timeRefs.length > 0
-      ? timeRefs
-          .map((r) => `'${r.text}' → ${formatDisplayDate(r.candidates[0]!.start, tz)}`)
-          .join("; ")
-      : "topic recall";
+  const resolvedLabel = timeRefs.map((r) => `'${r.text}' → ${formatDisplayDate(r.candidates[0]!.start, tz)}`).join("; ");
+  const checked = new Set<string>();
+  // Inside a date window the date already narrows the search, so a partial topic match is enough.
+  const inWindow = (start: string, end: string): RecalledTurn[] => {
+    checked.add(start).add(end);
+    return hasTopic ? byTopic(start, end, Math.min(0.3, scope.minConfidence ?? 1)) : onDates(start, end);
+  };
 
-  if (timeRefs.length > 0) {
-    let matched: TurnWithContent[] = [];
-    let date_adjusted = false;
-    let date_mismatch = false;
-    const checkedDates: string[] = [];
-
-    for (const ref of timeRefs) {
-      for (const win of ref.candidates) {
-        checkedDates.push(win.start, win.end);
-        let rows = store.turnsInDateRange(win.start, win.end);
-        if (topic) rows = applyTopicFilter(rows, topic, explicitCalendarDay);
-        if (rows.length) {
-          matched = rows;
-          break;
-        }
-      }
-      if (matched.length) break;
+  for (const ref of timeRefs) {
+    for (const win of ref.candidates) {
+      const rows = inWindow(win.start, win.end);
+      if (rows.length) return packHit(rows, hasTopic, resolvedLabel, false, false);
     }
-
-    if (!matched.length && timeRefs[0]) {
-      const win = timeRefs[0].candidates[0]!;
-      const widened = {
-        start: shiftDate(win.start, -1),
-        end: shiftDate(win.end, 1),
-      };
-      checkedDates.push(widened.start, widened.end);
-      let rows = store.turnsInDateRange(widened.start, widened.end);
-      if (topic) rows = applyTopicFilter(rows, topic, explicitCalendarDay);
-      if (rows.length) {
-        matched = rows;
-        date_adjusted = true;
-      }
-    }
-
-    if (!matched.length && topic && !explicitCalendarDay) {
-      const rows = filterByTopic(store.allTurnsForRanking(), topic);
-      if (rows.length) {
-        matched = rows;
-        date_mismatch = true;
-      }
-    }
-
-    if (!matched.length) {
-      const anchor = timeRefs[0]?.candidates[0]?.start ?? "2999-12-31";
-      return {
-        status: "miss",
-        resolvedLabel,
-        checkedDates: [...new Set(checkedDates)],
-        nearest: store.nearestTurn(anchor),
-      };
-    }
-
-    return packHit(matched, topic, resolvedLabel, date_adjusted, date_mismatch);
   }
-
-  if (!topic) {
-    return {
-      status: "miss",
-      resolvedLabel,
-      checkedDates: [],
-      nearest: store.nearestTurn("2999-12-31"),
-    };
-  }
-
-  const ranked = filterByTopic(store.allTurnsForRanking(), topic);
-  if (!ranked.length) {
-    return {
-      status: "miss",
-      resolvedLabel,
-      checkedDates: [],
-      nearest: store.nearestTurn("2999-12-31"),
-    };
-  }
-  return packHit(ranked, topic, resolvedLabel, false, false);
-}
-
-function applyTopicFilter(
-  rows: TurnWithContent[],
-  topic: string,
-  keepOnExplicitDay: boolean,
-): RecalledTurn[] {
-  const filtered = filterByTopic(rows, topic);
-  if (filtered.length) return filtered;
-  return keepOnExplicitDay && rows.length ? rows : [];
-}
-
-function filterByTopic(rows: TurnWithContent[], topic: string): RecalledTurn[] {
-  if (!topic.trim()) return rows;
-  const docs = rows.map(turnDoc);
-  return rows
-    .map((r, i) => ({ r, score: bm25Score(topic, docs[i]!, docs) }))
-    .filter((x) => x.score >= BM25_MATCH_THRESHOLD)
-    .sort((a, b) => b.score - a.score)
-    .map((x) => ({ ...x.r, score: x.score }));
-}
-
-function turnDoc(r: TurnWithContent): string {
-  const ents = r.entities ? (JSON.parse(r.entities) as string[]).join(" ") : "";
-  return `${r.user_question} ${r.topic ?? ""} ${ents}`;
+  const first = timeRefs[0]!.candidates[0]!;
+  // People are often a day off.
+  const near = inWindow(shiftDate(first.start, -1), shiftDate(first.end, 1));
+  if (near.length && hasTopic) return packHit(near, true, resolvedLabel, true, false);
+  // Right topic, wrong date: say so rather than denying the conversation happened.
+  const elsewhere = hasTopic ? byTopic(undefined, undefined, Math.max(0.6, scope.minConfidence ?? 0)) : [];
+  if (elsewhere.length) return packHit(elsewhere, true, resolvedLabel, false, true);
+  return {
+    status: "miss",
+    resolvedLabel,
+    checkedDates: [...checked].slice(0, 6),
+    nearest: store.nearestTurn(first.start, { excludeTurnIds: scope.excludeTurnIds }),
+  };
 }
 
 function packHit(
   rows: RecalledTurn[],
-  topic: string,
+  topic: boolean,
   resolvedLabel: string,
   date_adjusted: boolean,
   date_mismatch: boolean,
@@ -280,6 +220,8 @@ function toAgentRecall(result: RetrieverResult): AgentRecall {
         localDate: t.local_date,
         question: t.user_question,
         answer: t.assistant_answer,
+        ...(t.score !== undefined ? { score: t.score, confidence: t.confidence } : {}),
+        ...(t.possible ? { possible: true as const } : {}),
       })),
       otherQuestions: result.otherQuestions,
       dateAdjusted: result.date_adjusted,
@@ -287,10 +229,11 @@ function toAgentRecall(result: RetrieverResult): AgentRecall {
       resolvedLabel: result.resolvedLabel,
     };
   }
+  if (result.status === "none") return { kind: "none" };
   return {
     kind: "miss",
-    resolvedDates: result.status === "miss" ? result.checkedDates : [],
-    nearest: result.status === "miss" && result.nearest
+    resolvedDates: result.checkedDates,
+    nearest: result.nearest
       ? {
           id: result.nearest.id,
           localDate: result.nearest.local_date,
@@ -306,6 +249,7 @@ export function renderMemoryBlock(
   db?: DatabaseSync,
 ): string | null {
   if ("kind" in recall) {
+    if (recall.kind === "none") return null;
     if (db) {
       const core = agentRecallToRetriever(recall, tz);
       return formatMemoryBlock(core, new MemoryStore(db), tz);
@@ -333,6 +277,7 @@ export function renderMemoryBlock(
 }
 
 function agentRecallToRetriever(recall: AgentRecall, tz: string): RetrieverResult {
+  if (recall.kind === "none") return { status: "none" };
   if (recall.kind === "miss") {
     return {
       status: "miss",
@@ -364,6 +309,7 @@ function agentRecallToRetriever(recall: AgentRecall, tz: string): RetrieverResul
       user_question: t.question,
       assistant_answer: t.answer,
       conversation_title: null,
+      ...(t.possible ? { possible: true as const } : {}),
     })),
     otherQuestions: recall.otherQuestions,
   };

@@ -9,11 +9,15 @@ export class CalcError extends Error {
 /** What every calc engine returns. `result` is the bare answer, `text` the readable one-liner. */
 export type CalcOutput = { result: string; text: string };
 
-/** Round away binary floating-point noise (0.1+0.2 -> 0.3) to 12 significant digits; exact for safe integers. */
+/** Round away binary floating-point noise (0.1+0.2 -> 0.3) to 12 significant digits, but keep up to 15 when they are real digits (1234567.891234, 123456789012.34) and not the endless tail of 1/3; exact for safe integers. */
 export function cleanNumber(x: number): number {
   if (Object.is(x, -0)) return 0;
   if (Number.isInteger(x) && Math.abs(x) <= Number.MAX_SAFE_INTEGER + 1) return x;
-  return Number(x.toPrecision(12));
+  const full = Number(x.toPrecision(15));
+  const [mantissa = "", exponent] = String(full).split("e");
+  const digits = mantissa.replace(/[-.]/g, "").replace(/^0+/, "").length;
+  const decimals = exponent ? Infinity : (mantissa.split(".")[1]?.length ?? 0);
+  return digits <= 13 || decimals <= 4 ? full : Number(x.toPrecision(12));
 }
 
 export function formatNumber(x: number): string {

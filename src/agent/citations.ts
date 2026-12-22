@@ -3,23 +3,26 @@ import type {
   CitationSource,
 } from "../search/types.js";
 
-const CITE_RE = /\[(\d+)\]/g;
+/** Fenced blocks (also one cut off at the end) and `inline code`, or a citation. Code comes first, so `arr[1]` is never a citation. */
+const CODE_OR_CITE = /(^|\n)[ \t]*(```|~~~)[\s\S]*?(?:\n[ \t]*\2[^\n]*|$(?![\s\S]))|(?<!`)(`+)(?!`)(?:(?!\n\n)[\s\S])*?(?<!`)\3(?!`)|\[(\d+)\]/g;
 
 export function citedNumbers(text: string): number[] {
   const seen = new Set<number>();
-  for (const m of text.matchAll(CITE_RE)) {
-    const n = Number(m[1]);
+  for (const m of text.matchAll(CODE_OR_CITE)) {
+    if (m[4] === undefined) continue;
+    const n = Number(m[4]);
     if (Number.isFinite(n)) seen.add(n);
   }
   return [...seen].sort((a, b) => a - b);
 }
 
-/** Remove citation markers that do not exist in the turn registry. */
+/** Remove citation markers that do not exist in the turn registry. Code is left exactly as written. */
 export function stripInvalidCitations(
   text: string,
   valid: ReadonlySet<number>,
 ): string {
-  return text.replace(CITE_RE, (_full, raw: string) => {
+  return text.replace(CODE_OR_CITE, (full: string, _nl, _fence, _ticks, raw?: string) => {
+    if (raw === undefined) return full;
     const n = Number(raw);
     return valid.has(n) ? `[${n}]` : "";
   });

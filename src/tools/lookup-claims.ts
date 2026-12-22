@@ -2,7 +2,8 @@ import type { Tool } from "@anthropic-ai/sdk/resources/messages/messages.mjs";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { getClock } from "../clock.js";
-import { ToolInputError, type ToolDefinition } from "./types.js";
+import { Bm25Index, tokenize, wordingKey } from "../memory/bm25.js";
+import { describeIssues, ToolInputError, type ToolDefinition } from "./types.js";
 
 /** Called from src/tools/registry.ts. Reads schema.sql claims+turns; no writes. */
 export const LOOKUP_CLAIMS_TOOL: Tool = {
@@ -28,6 +29,8 @@ export const LOOKUP_CLAIMS_TOOL: Tool = {
 /** Registry definition (src/tools/registry.ts). */
 export const lookupClaimsTool: ToolDefinition<{ query: string; limit?: number }> = {
   name: "lookup_claims",
+  title: "Claims lookup",
+  category: "memory",
   schema: LOOKUP_CLAIMS_TOOL,
   effect: "read",
   actionLabel: "Lookup claims",
@@ -35,7 +38,7 @@ export const lookupClaimsTool: ToolDefinition<{ query: string; limit?: number }>
   label: (raw) => (raw && typeof raw === "object" && typeof (raw as { query?: unknown }).query === "string" ? (raw as { query: string }).query : "") || "lookup claims",
   validate: (raw) => {
     const p = inputSchema.safeParse(raw);
-    if (!p.success) throw new ToolInputError("invalid lookup_claims input");
+    if (!p.success) throw new ToolInputError(`invalid lookup_claims input (${describeIssues(p.error)})`);
     return p.data;
   },
   run: async (input, ctx) => {
@@ -58,6 +61,27 @@ export type LookupClaimsResult = {
   error?: string;
 };
 
+const MAX_SCANNED = 5000;
+
+type ClaimRow = {
+  subject: string;
+  attribute: string;
+  value: string;
+  as_of: string;
+  source_url: string | null;
+  volatility: string;
+  local_date: string;
+  topic: string | null;
+};
+
+function hostOf(url: string | null): string {
+  try {
+    return url ? new URL(url).hostname.replace(/^www\./, "").replace(/\./g, " ") : "";
+  } catch {
+    return "";
+  }
+}
+
 export function runLookupClaims(db: DatabaseSync, raw: unknown): LookupClaimsResult {
   const t0 = getClock().now().getTime();
   const parsed = inputSchema.safeParse(raw);
@@ -72,44 +96,46 @@ export function runLookupClaims(db: DatabaseSync, raw: unknown): LookupClaimsRes
   }
   const q = parsed.data.query.trim();
   const limit = parsed.data.limit ?? 10;
-  // Each word may match any field (subject / attribute / value / source), so "Postgres hosting price" finds
-  // subject "Postgres" + attribute "hosting price"; a phrase that must sit inside one field would find nothing.
-  const words = q
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length > 1)
-    .slice(0, 6);
-  const terms = words.length ? words : [q.replace(/[%_]/g, "")];
-  const clause = terms
-    .map(() => "(c.subject LIKE ? OR c.attribute LIKE ? OR c.value LIKE ? OR IFNULL(c.source_url,'') LIKE ?)")
-    .join(" AND ");
-  const params: (string | number)[] = terms.flatMap((w) => {
-    const like = "%" + w.replace(/[%_]/g, "") + "%";
-    return [like, like, like, like];
-  });
-  const rows = db
+  // Ranked by how much of the query a claim covers, so "Postgres hosting prices" finds subject "Postgres" + attribute
+  // "hosting price" and one extra word does not empty the result.
+  const all = db
     .prepare(
-      `SELECT c.subject, c.attribute, c.value, c.as_of, c.source_url, c.volatility, t.local_date
+      `SELECT c.subject, c.attribute, c.value, c.as_of, c.source_url, c.volatility, t.local_date, t.topic
        FROM claims c
        JOIN turns t ON t.id = c.turn_id
-       WHERE t.status = 'ok' AND ${clause}
+       WHERE t.status = 'ok'
        ORDER BY t.created_at DESC
-       LIMIT ?`,
+       LIMIT ${MAX_SCANNED}`,
     )
-    .all(...params, limit) as {
-    subject: string;
-    attribute: string;
-    value: string;
-    as_of: string;
-    source_url: string | null;
-    volatility: string;
-    local_date: string;
-  }[];
+    .all() as ClaimRow[];
+  const terms = [...new Set(tokenize(q))];
+  const docs = all.map((r) => `${r.subject} ${r.attribute} ${r.value} ${hostOf(r.source_url)}`);
+  const index = new Bm25Index(docs);
+  const topics = all.map((r) => new Set(tokenize(r.topic ?? "")));
+  const lower = q.toLowerCase();
+  const matches = all
+    .map((r, i) => {
+      const own = terms.filter((t) => index.has(i, t)).length;
+      const viaTopic = terms.filter((t) => !index.has(i, t) && topics[i]!.has(t)).length;
+      const literal = !terms.length && docs[i]!.toLowerCase().includes(lower);
+      return { r, i, own, coverage: literal ? 1 : terms.length ? (own + viaTopic * 0.5) / terms.length : 0, score: index.score(terms, i) };
+    })
+    .filter((m) => m.coverage >= 0.5 && (m.own > 0 || !terms.length))
+    .sort((a, b) => b.coverage - a.coverage || b.score - a.score || a.i - b.i); // ties: newest first
+  // The same fact stated again later replaces the earlier value.
+  const newest = new Set<string>();
+  const superseded = new Set<ClaimRow>();
+  for (const r of all) {
+    const key = `${wordingKey(r.subject)}|${wordingKey(r.attribute)}`;
+    if (newest.has(key)) superseded.add(r);
+    else newest.add(key);
+  }
+  const rows = [...matches.filter((m) => !superseded.has(m.r)), ...matches.filter((m) => superseded.has(m.r))].slice(0, limit).map((m) => m.r);
 
-  const lines = [`<claims query="${esc(q)}" count="${rows.length}">`];
+  const lines = [`<claims query="${esc(q)}" count="${rows.length}" note="extracted from earlier answers by a model; what was said then, not verified facts">`];
   for (const r of rows) {
     lines.push(
-      `<claim date="${esc(r.local_date)}" as_of="${esc(r.as_of)}" volatility="${esc(r.volatility)}">`,
+      `<claim date="${esc(r.local_date)}" as_of="${esc(r.as_of)}" volatility="${esc(r.volatility)}"${superseded.has(r) ? ` superseded="true"` : ""}>`,
       `${esc(r.subject)} · ${esc(r.attribute)} = ${esc(r.value)}`,
       r.source_url ? `source: ${esc(r.source_url)}` : "",
       `</claim>`,

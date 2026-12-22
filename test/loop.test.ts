@@ -406,12 +406,23 @@ describe("LLM stream retry", () => {
     const { llm, requests } = fakeLlm((req, call) =>
       call === 0
         ? use([{ id: "r", name: "lt_read", input: { x: 1 } }])
-        : { events: [{ type: "text_delta", text: "partial " }], then: httpError(503) },
+        : { events: [{ type: "text_delta", text: "partial ".repeat(20) }], then: httpError(503) },
     );
     const tokens: string[] = [];
     await expect(run(llm, { callbacks: { onToken: (t) => tokens.push(t) } })).rejects.toThrow();
     expect(requests).toHaveLength(2);
-    expect(tokens.join("")).toBe("partial ");
+    expect(tokens.join("")).toBe("partial ".repeat(20));
+  });
+
+  it("does retry when the text was still held back (nothing was shown, so nothing can be duplicated)", async () => {
+    const { llm, requests } = fakeLlm((_req, call) =>
+      call === 0 ? { events: [{ type: "text_delta", text: "part" }], then: httpError(503) } : say("whole answer"),
+    );
+    const tokens: string[] = [];
+    const res = await run(llm, { callbacks: { onToken: (t) => tokens.push(t) } });
+    expect(requests).toHaveLength(2);
+    expect(res.answer).toBe("whole answer");
+    expect(tokens.join("")).toBe("whole answer");
   });
 });
 

@@ -1,4 +1,4 @@
-import { tokenize } from "../memory/bm25.js";
+import { Bm25Index, tokenize } from "../memory/bm25.js";
 import type { Doc } from "./doc.js";
 
 export type Chunk = {
@@ -66,34 +66,19 @@ export function chunkDoc(doc: Doc): Chunk[] {
 export type Scored = { chunk: Chunk; score: number };
 
 /**
- * BM25 over chunks. Same tokenizer and formula as src/memory/bm25.ts, but the corpus statistics are computed once
- * (bm25Score() re-tokenizes the corpus per document, which is quadratic for a 1000-chunk file). Falls back to a
- * case-insensitive substring match when the query has no indexable tokens (e.g. a single character or an id).
+ * BM25 over chunks (shared index, src/memory/bm25.ts). Falls back to a case-insensitive substring match when the query has
+ * no indexable tokens (e.g. a single character or an id).
  */
-export function searchChunks(chunks: Chunk[], query: string, k1 = 1.2, b = 0.75): Scored[] {
-  const q = tokenize(query);
+export function searchChunks(chunks: Chunk[], query: string): Scored[] {
+  const q = [...new Set(tokenize(query))];
   if (!q.length) {
     const needle = query.trim().toLowerCase();
     if (!needle) return [];
     return chunks.filter((c) => c.text.toLowerCase().includes(needle)).map((chunk) => ({ chunk, score: 1 }));
   }
-  const docs = chunks.map((c) => tokenize(c.text));
-  const N = docs.length;
-  const avg = docs.reduce((s, d) => s + d.length, 0) / Math.max(1, N);
-  const df = new Map<string, number>();
-  for (const d of docs) for (const t of new Set(d)) df.set(t, (df.get(t) ?? 0) + 1);
-  const scored: Scored[] = [];
-  docs.forEach((d, i) => {
-    const tf = new Map<string, number>();
-    for (const t of d) tf.set(t, (tf.get(t) ?? 0) + 1);
-    let score = 0;
-    for (const term of new Set(q)) {
-      const f = tf.get(term) ?? 0;
-      if (!f) continue;
-      const n = df.get(term) ?? 0;
-      score += Math.log(1 + (N - n + 0.5) / (n + 0.5)) * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * d.length) / Math.max(1, avg))));
-    }
-    if (score > 0) scored.push({ chunk: chunks[i], score });
-  });
-  return scored.sort((a, b2) => b2.score - a.score);
+  const index = new Bm25Index(chunks.map((c) => c.text));
+  return chunks
+    .map((chunk, i) => ({ chunk, score: index.score(q, i) }))
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score);
 }

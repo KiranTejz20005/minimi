@@ -63,6 +63,9 @@ function errorElement(expression: string, message: string): string {
 
 export const calculateTool: ToolDefinition<CalculateInput> = {
   name: "calculate",
+  title: "Calculator",
+  about: "arithmetic, units, dates and time zones",
+  category: "utility",
   schema: {
     name: "calculate",
     description: DESCRIPTION,
@@ -114,7 +117,7 @@ export const calculateTool: ToolDefinition<CalculateInput> = {
     return parsed.data;
   },
   dedupeKey: (input) =>
-    JSON.stringify([input.expression.replace(/\s+/g, " ").trim().toLowerCase(), input.mode ?? "", (input.timezone ?? "").toLowerCase()]),
+    JSON.stringify([input.expression.replace(/\s+/g, " ").trim(), input.mode ?? "", (input.timezone ?? "").toLowerCase()]),
   run: async (input) => {
     const expression = input.expression;
     const kind = input.mode ?? detectMode(expression);

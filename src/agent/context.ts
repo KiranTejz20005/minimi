@@ -79,6 +79,19 @@ function selectHistory(history: MessageRow[], budgetTokens: number): Turn[] {
   return picked.reverse();
 }
 
+/** Older messages that will not be sent, or only as a stub, under the budget. Same accounting as selectHistory. */
+export function droppedHistory(history: MessageRow[], budgetTokens: number = getConfig().HISTORY_TOKEN_BUDGET): MessageRow[] {
+  const rows = history.filter((m) => m.content?.trim());
+  let used = 0;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const cost = estimateTokens(rows[i]!.content);
+    if (rows.length - i <= 2) used += Math.min(cost, Math.ceil(budgetTokens / 2));
+    else if (used + cost > budgetTokens) return rows.slice(0, i + 1);
+    else used += cost;
+  }
+  return [];
+}
+
 /** Anthropic requires the first message to be a user message and roles to alternate: drop/merge to guarantee it. */
 function normalizeRoles(turns: Turn[]): Turn[] {
   const out: Turn[] = [];
@@ -102,15 +115,19 @@ export function buildContext(opts: {
   savedMemoryXml?: string;
   /** Compact results of tools run in earlier turns of this chat (see tool-history.ts). */
   previousToolResultsXml?: string;
+  /** Summary of older messages of this chat that no longer fit (see src/memory/summary.ts). */
+  summaryXml?: string;
   customInstructions?: string;
+  /** Tools the user switched off, named in the system prompt. */
+  disabledTools?: readonly string[];
   /** Override for the history token budget (default: HISTORY_TOKEN_BUDGET config). */
   historyTokenBudget?: number;
 }): BuiltContext {
-  const system = buildSystem(opts.clock, opts.tz, opts.customInstructions);
+  const system = buildSystem(opts.clock, opts.tz, opts.customInstructions, opts.disabledTools);
   const budget = opts.historyTokenBudget ?? getConfig().HISTORY_TOKEN_BUDGET;
   const turns = selectHistory(opts.history, budget);
 
-  const blocks = [opts.savedMemoryXml, opts.memoryXml, opts.previousToolResultsXml]
+  const blocks = [opts.summaryXml, opts.savedMemoryXml, opts.memoryXml, opts.previousToolResultsXml]
     .map((b) => b?.trim())
     .filter((b): b is string => !!b);
   const userBody = truncateMiddle(opts.userMessage.trim(), MAX_USER_CONTEXT_CHARS, 0.4);

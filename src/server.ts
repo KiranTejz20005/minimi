@@ -8,7 +8,7 @@ import { basicAuth } from "hono/basic-auth";
 import { logger } from "hono/logger";
 import { HTTPException } from "hono/http-exception";
 import { cors } from "hono/cors";
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getConfig, requireChatKeys } from "./config.js";
@@ -20,12 +20,15 @@ import {
   registerRoutes,
   waitForApproval,
   attachmentContext,
-  bindAttachments,
   foldRegeneratedTurn,
   discardFailedRegeneration,
 } from "./routes.js";
 import { newId } from "./util/ids.js";
 import { parseApprovalMode } from "./agent/permissions.js";
+import { parseChatBody, parseImportBody } from "./http/chat-input.js";
+import { requireJsonObject } from "./http/json-body.js";
+import { fileInside } from "./http/static-file.js";
+import { userFacingError } from "./llm/user-error.js";
 import { runTurn, importConversations, getDigestQueue } from "./agent/run-turn.js";
 import { registerDiscoverRoutes } from "./discover/routes.js";
 import { startDiscoverScheduler } from "./discover/scheduler.js";
@@ -140,6 +143,9 @@ const rateLimited = async (c: Context, next: Next) => {
 // The chat endpoint and the other routes that cost money or CPU (LLM/search calls, file parsing).
 for (const p of ["/api/chat", "/api/attachments", "/api/suggest", "/api/integrations/test"]) app.use(p, rateLimited);
 
+// After auth and the size limits. Uploads (up to 14 MB) are parsed once, by their own route.
+app.use("/api/*", (c, next) => (c.req.path === "/api/attachments" ? next() : requireJsonObject(c, next)));
+
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse(); // e.g. 401 from basic auth
   console.error("[error]", err);
@@ -178,7 +184,7 @@ if (!cfg.isProduction) {
     c.json({ now: getClock().now().toISOString() }),
   );
   app.post("/api/dev/clock", async (c) => {
-    const body = (await c.req.json()) as { iso?: string; clear?: boolean };
+    const body = (await c.req.json().catch(() => ({}))) as { iso?: string; clear?: boolean };
     if (body.clear) {
       setClock(clockFromEnv(""));
       return c.json({ now: getClock().now().toISOString(), cleared: true });
@@ -194,26 +200,22 @@ if (!cfg.isProduction) {
 
 app.post("/api/import", async (c) => {
   if (cfg.isProduction) return c.json({ error: "disabled in production" }, 403);
-  const body = await c.req.json();
-  const n = importConversations(db, getClock(), body, cfg.DEFAULT_TZ);
+  const parsed = parseImportBody(await c.req.json().catch(() => null));
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const n = importConversations(db, getClock(), parsed.body, cfg.DEFAULT_TZ);
   return c.json({ imported: n });
 });
+
+/** Turns being answered now, so a shutdown can stop them and let them store what they have. */
+const activeTurns = new Set<AbortController>();
 
 app.post("/api/chat", async (c) => {
   const keys = requireChatKeys(cfg);
   if (!keys.ok) return c.json({ error: keys.message }, 503);
 
-  const body = (await c.req.json()) as {
-    message: string;
-    conversationId?: string;
-    tz?: string;
-    model?: "auto" | "main" | "fast" | "smart";
-    approval?: boolean;
-    approvalMode?: unknown;
-    attachmentIds?: string[];
-    regenerateTurnId?: string;
-  };
-  if (!body.message?.trim()) return c.json({ error: "message required" }, 400);
+  const parsed = parseChatBody(await c.req.json().catch(() => null));
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const body = parsed.body;
 
   const devNow = !cfg.isProduction ? c.req.header("x-dev-now") : undefined;
   if (devNow?.trim()) {
@@ -221,14 +223,13 @@ app.post("/api/chat", async (c) => {
     if (!Number.isNaN(d.getTime())) setClock(new FixedClock(d));
   }
 
-  const tz = body.tz ?? cfg.DEFAULT_TZ;
   const ac = new AbortController();
   c.req.raw.signal.addEventListener("abort", () => ac.abort());
 
-  const attachmentIds = Array.isArray(body.attachmentIds) ? body.attachmentIds.filter((x) => typeof x === "string") : [];
+  const attachmentIds = body.attachmentIds;
   const fileCtx = attachmentContext(db, body.conversationId, attachmentIds);
-  const message = body.message.trim();
-  const model = body.model === "fast" ? cfg.MODEL_FAST : body.model === "smart" ? cfg.MODEL_SMART : undefined;
+  const message = body.message;
+  const model = body.model === "fast" ? cfg.MODEL_FAST : body.model === "smart" ? cfg.MODEL_SMART : body.model === "main" ? cfg.MODEL_MAIN : undefined;
 
   return streamSSE(c, async (stream) => {
     // Serialize writes and drain them before the stream closes (token replays are many tiny writes).
@@ -236,6 +237,9 @@ app.post("/api/chat", async (c) => {
     const emit = (event: string, payload: unknown) => {
       chain = chain.then(() => stream.writeSSE({ event, data: JSON.stringify(payload) })).catch(() => {});
     };
+    let newTurnId: string | undefined;
+    let errorSent = false;
+    activeTurns.add(ac);
     try {
       const result = await runTurn(
         {
@@ -247,12 +251,16 @@ ${message}` : undefined,
           attachmentIds,
           // Untrusted input: validated, with a safe default. `approval: true` is the pre-modes client's "ask me".
           approvalMode: parseApprovalMode(body.approvalMode ?? (body.approval === true ? "request" : undefined)),
-          tz,
+          tz: body.tz ?? "", // unknown or missing zones fall back to DEFAULT_TZ in runTurn
           conversationId: body.conversationId,
+          replacesTurnId: body.regenerateTurnId,
           signal: ac.signal,
         },
         {
           onConversation: (id) => emit("conversation", { id }),
+          onTurn: (id) => {
+            newTurnId = id;
+          },
           // Always available; which calls need a prompt is decided per tool by PermissionGate (src/agent/permissions.ts).
           requestApproval: async (actions) => {
             const id = newId("apr");
@@ -286,6 +294,9 @@ ${message}` : undefined,
           onToken: (text) => {
             emit("token", { text });
           },
+          onAnswerReset: () => {
+            emit("answer_reset", {});
+          },
           onSources: (sources) => {
             emit("sources", sources);
           },
@@ -297,27 +308,31 @@ ${message}` : undefined,
               });
           },
           onError: (message) => {
+            if (ac.signal.aborted) return;
+            errorSent = true;
             emit("error", { message });
           },
         },
       );
-      if (attachmentIds.length) bindAttachments(db, result.conversationId, attachmentIds);
       if (body.regenerateTurnId) {
-        if (ac.signal.aborted) discardFailedRegeneration(db, result.conversationId, body.regenerateTurnId);
+        if (ac.signal.aborted) discardFailedRegeneration(db, result.conversationId, body.regenerateTurnId, result.turnId);
         else foldRegeneratedTurn(db, body.regenerateTurnId, result.conversationId, result.turnId);
       }
     } catch (err) {
-      if (body.regenerateTurnId && body.conversationId) {
+      if (body.regenerateTurnId && body.conversationId && newTurnId) {
         try {
-          discardFailedRegeneration(db, body.conversationId, body.regenerateTurnId);
+          discardFailedRegeneration(db, body.conversationId, body.regenerateTurnId, newTurnId);
         } catch {
           /* best effort */
         }
       }
-      const msg = err instanceof Error ? err.message : "error";
-      if (!ac.signal.aborted) {
-        emit("error", { message: msg });
+      // runTurn reports its own failures; this covers anything that broke before it could.
+      if (!ac.signal.aborted && !errorSent) {
+        console.error("[chat]", err);
+        emit("error", { message: userFacingError(err) });
       }
+    } finally {
+      activeTurns.delete(ac);
     }
     await chain;
   });
@@ -327,8 +342,8 @@ const landingDir = join(root, "landing");
 const webDir = join(root, "web");
 
 function serveLandingFile(relPath: string) {
-  const file = join(landingDir, relPath);
-  if (existsSync(file) && statSync(file).isFile()) {
+  const file = fileInside(landingDir, relPath);
+  if (file) {
     const ext = file.split(".").pop()?.toLowerCase();
     const ct =
       ext === "html" ? "text/html; charset=utf-8" :
@@ -411,6 +426,8 @@ function shutdown(signal: string) {
   if (closing) return;
   closing = true;
   console.log(`${signal} received, shutting down…`);
+  // A streaming answer would hold the server open until the forced exit: stop it, so it is stored as stopped.
+  for (const turn of activeTurns) turn.abort();
   server.close(() => {
     try {
       db.close();

@@ -1,0 +1,1605 @@
+{
+  "routing": [
+    {
+      "id": "r1",
+      "message": "my kid's teacher name, pls, writing her a card",
+      "recall": true,
+      "freshSearch": false,
+      "note": "stored fact, terse"
+    },
+    {
+      "id": "r2",
+      "message": "eggs were 7 rs each last month, whats the rate now in namakkal",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP last month; current price"
+    },
+    {
+      "id": "r3",
+      "message": "What is osmosis? Two marks answer.",
+      "recall": false,
+      "freshSearch": false,
+      "note": "student; stable knowledge"
+    },
+    {
+      "id": "r4",
+      "message": "remember the spreadsheet formula saga? which one finally worked",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier troubleshooting"
+    },
+    {
+      "id": "r5",
+      "message": "dmart timing on sunday near kukatpally",
+      "recall": false,
+      "freshSearch": true,
+      "note": "live business info"
+    },
+    {
+      "id": "r6",
+      "message": "I believe I gave you my employee ID at some point; please confirm it.",
+      "recall": true,
+      "freshSearch": false,
+      "note": "formal; stored fact"
+    },
+    {
+      "id": "r7",
+      "message": "results of yesterdays bypoll",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP yesterday; terse; news"
+    },
+    {
+      "id": "r8",
+      "message": "Please correct: 'He has told me yesterday that he will came'",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP told/yesterday; correction"
+    },
+    {
+      "id": "r9",
+      "message": "Do I take my tea with sugar?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "stored preference, no past marker"
+    },
+    {
+      "id": "r10",
+      "message": "Are the Himalayan passes to Leh open?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "live road status"
+    },
+    {
+      "id": "r11",
+      "message": "locker number??",
+      "recall": true,
+      "freshSearch": false,
+      "note": "stored fact, very terse"
+    },
+    {
+      "id": "r12",
+      "message": "instagram not loading AGAIN, everyone or me only",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP again; live status"
+    },
+    {
+      "id": "r13",
+      "message": "Who told the Athenians about the victory at Marathon, according to legend?",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP told; history"
+    },
+    {
+      "id": "r14",
+      "message": "i hv told u my exam centre na? which area",
+      "recall": true,
+      "freshSearch": false,
+      "note": "Indian English chat style; user-told fact"
+    },
+    {
+      "id": "r15",
+      "message": "nvidia mkt cap",
+      "recall": false,
+      "freshSearch": true,
+      "note": "live figure, terse"
+    },
+    {
+      "id": "r16",
+      "message": "Write unit tests for a function that validates Indian PIN codes",
+      "recall": false,
+      "freshSearch": false,
+      "note": "coding"
+    },
+    {
+      "id": "r17",
+      "message": "C'était quoi déjà, le vin que tu m'avais conseillé avec le poisson ?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "French: earlier suggestion"
+    },
+    {
+      "id": "r18",
+      "message": "pls dont remember what i typed abt my salary",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP remember; forget request"
+    },
+    {
+      "id": "r19",
+      "message": "Our running joke about the pigeon. How did it begin?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "shared history"
+    },
+    {
+      "id": "r20",
+      "message": "the kdrama that ended last sunday, how did the ratings turn out",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP last sunday; TV news"
+    },
+    {
+      "id": "r21",
+      "message": "compound interest on 2 lakh at 7.1% for 15 yrs",
+      "recall": false,
+      "freshSearch": false,
+      "note": "maths"
+    },
+    {
+      "id": "r22",
+      "message": "whose wedding am i going to in december, i typed the details to u",
+      "recall": true,
+      "freshSearch": false,
+      "note": "user-told fact"
+    },
+    {
+      "id": "r23",
+      "message": "no no, I said FORMAL. do it again",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP said/again; redo in the current chat"
+    },
+    {
+      "id": "r24",
+      "message": "have we done the chapter on electricity already or only magnetism",
+      "recall": true,
+      "freshSearch": false,
+      "note": "study progress over history"
+    },
+    {
+      "id": "r25",
+      "message": "Who scored in the derby on Saturday?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP Saturday; sports result"
+    },
+    {
+      "id": "r26",
+      "message": "5 ft 7 in cm",
+      "recall": false,
+      "freshSearch": false,
+      "note": "unit conversion"
+    },
+    {
+      "id": "r27",
+      "message": "I'd mentioned a budget for the sofa. Does this one at 38,000 fit?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "needs user-told budget"
+    },
+    {
+      "id": "r28",
+      "message": "ps6 release date",
+      "recall": false,
+      "freshSearch": true,
+      "note": "upcoming release, terse"
+    },
+    {
+      "id": "r29",
+      "message": "hmm no thats not what we agreed for the logo colours, it was teal and something",
+      "recall": true,
+      "freshSearch": false,
+      "note": "contests against a past decision"
+    },
+    {
+      "id": "r30",
+      "message": "Which company bought which this past week in Indian fintech?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP past week; news; digest tool also fits"
+    },
+    {
+      "id": "r31",
+      "message": "Someone mentioned the word 'defenestration' at dinner, meaning?",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP mentioned; definition"
+    },
+    {
+      "id": "r32",
+      "message": "Hello, this is regarding the complaint letter to the airline. I need the second draft, not the third.",
+      "recall": true,
+      "freshSearch": false,
+      "note": "formal; earlier output version"
+    },
+    {
+      "id": "r33",
+      "message": "current world record for women's marathon",
+      "recall": false,
+      "freshSearch": true,
+      "note": "record that may change"
+    },
+    {
+      "id": "r34",
+      "message": "bro what was that app u said for splitting bills",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier suggestion"
+    },
+    {
+      "id": "r35",
+      "message": "Please, what has said the European Central Bank last Thursday about the rates?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP said/last Thursday; second-language; news"
+    },
+    {
+      "id": "r36",
+      "message": "Had a big fight with my wife last night. I don't know how to begin the apology.",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP last night; advice"
+    },
+    {
+      "id": "r37",
+      "message": "Over the past few weeks, what patterns do you notice in the things that stress me out?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "analysis over history"
+    },
+    {
+      "id": "r38",
+      "message": "im 15 and want to know which phone under 20k is best for gaming rn",
+      "recall": false,
+      "freshSearch": true,
+      "note": "current products"
+    },
+    {
+      "id": "r39",
+      "message": "Übersetze bitte: 'Sorry I couldn't call you back yesterday'",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP German request, yesterday; translation"
+    },
+    {
+      "id": "r40",
+      "message": "Oye, ¿en qué quedamos con lo del regalo de mi abuela?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "Spanish: past decision"
+    },
+    {
+      "id": "r41",
+      "message": "he texted 'as discussed' but we discussed NOTHING. how do i reply",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP discussed; other person; writing"
+    },
+    {
+      "id": "r42",
+      "message": "When I asked for a cheaper alternative to that moisturiser, what brand came up?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier suggestion"
+    },
+    {
+      "id": "r43",
+      "message": "Have the doctors called off their protest again in Kolkata?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP again; news"
+    },
+    {
+      "id": "r44",
+      "message": "Kindly summarise the attached circular in three points.",
+      "recall": false,
+      "freshSearch": false,
+      "note": "formal; attachment tool"
+    },
+    {
+      "id": "r45",
+      "message": "Can you tell whether I've asked you more about cooking or about work since August?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "meta question over history"
+    },
+    {
+      "id": "r46",
+      "message": "Respected sir, my son was absent yesterday due to fever. Please make this into a proper leave letter.",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP yesterday; writing"
+    },
+    {
+      "id": "r47",
+      "message": "I am wanting to continue the German lesson from where I have stopped.",
+      "recall": true,
+      "freshSearch": false,
+      "note": "second-language speaker; resume"
+    },
+    {
+      "id": "r48",
+      "message": "Was today's ISRO launch successful?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP today; news"
+    },
+    {
+      "id": "r49",
+      "message": "Namaste",
+      "recall": false,
+      "freshSearch": false,
+      "note": "greeting"
+    },
+    {
+      "id": "r50",
+      "message": "pick up from question 14",
+      "recall": true,
+      "freshSearch": false,
+      "note": "resume; implicit earlier session"
+    },
+    {
+      "id": "r51",
+      "message": "Which mutual funds were best performing over the last one year?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP last; current market data"
+    },
+    {
+      "id": "r52",
+      "message": "Which hospital is my cardiologist at?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "stored fact, no past marker"
+    },
+    {
+      "id": "r53",
+      "message": "Did the government go back on the helmet rule they announced previously?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP previously; policy news"
+    },
+    {
+      "id": "r54",
+      "message": "Make a poem in which the last line repeats what the first line said",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP last/said; creative"
+    },
+    {
+      "id": "r55",
+      "message": "what was i so excited about in october lol",
+      "recall": true,
+      "freshSearch": false,
+      "note": "user-told, by month"
+    },
+    {
+      "id": "r56",
+      "message": "What is the population of India as per the newest official count?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "current figure"
+    },
+    {
+      "id": "r57",
+      "message": "Sorry for my english, before I have asked you about the bus pass for student, you can show me this answer?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "second-language speaker; earlier answer"
+    },
+    {
+      "id": "r58",
+      "message": "Aren't they supposed to have finished the Mumbai coastal road by now? they kept saying december",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP saying; project status"
+    },
+    {
+      "id": "r59",
+      "message": "Can one take ibuprofen again after four hours?",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP again; stable medical knowledge"
+    },
+    {
+      "id": "r60",
+      "message": "Reopen the discussion on whether I should do an MBA; what were the cons?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier discussion"
+    },
+    {
+      "id": "r61",
+      "message": "Which exoplanet discovery is the newest one?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "recent science"
+    },
+    {
+      "id": "r62",
+      "message": "Explique-moi la différence entre « avant-hier » et « hier »",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP French hier; language"
+    },
+    {
+      "id": "r63",
+      "message": "Kindly inform me what the Chief Justice stated in yesterday's hearing on electoral rolls.",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP stated/yesterday; formal; news"
+    },
+    {
+      "id": "r64",
+      "message": "What were the terms previously used for World War One before 1939?",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP previously/before; history"
+    },
+    {
+      "id": "r65",
+      "message": "Use my usual sign-off on this email.",
+      "recall": true,
+      "freshSearch": false,
+      "note": "needs stored preference"
+    },
+    {
+      "id": "r66",
+      "message": "What was discussed at this week's G20 meeting?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP discussed/this week; news"
+    },
+    {
+      "id": "r67",
+      "message": "haha ok fair enough",
+      "recall": false,
+      "freshSearch": false,
+      "note": "acknowledgement"
+    },
+    {
+      "id": "r68",
+      "message": "the prescription timings i gave you, morning one is which tablet",
+      "recall": true,
+      "freshSearch": false,
+      "note": "user-told fact"
+    },
+    {
+      "id": "r69",
+      "message": "grandma always said put turmeric on cuts. does that do anything",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP said; stable knowledge"
+    },
+    {
+      "id": "r70",
+      "message": "Can u chk if i ever gave u my pan number. if yes delete it",
+      "recall": true,
+      "freshSearch": false,
+      "note": "existence of stored fact, then delete"
+    },
+    {
+      "id": "r71",
+      "message": "I read earlier that WhatsApp will show ads in chats. True or just a forward?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP earlier; news check"
+    },
+    {
+      "id": "r72",
+      "message": "how much is 1200 dirhams in our money",
+      "recall": false,
+      "freshSearch": false,
+      "note": "currency tool"
+    },
+    {
+      "id": "r73",
+      "message": "Which side did you take when I asked about joint family living?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier opinion"
+    },
+    {
+      "id": "r74",
+      "message": "Is the new vande bharat to srinagar running daily",
+      "recall": false,
+      "freshSearch": true,
+      "note": "current schedule"
+    },
+    {
+      "id": "r75",
+      "message": "umm so i was venting to you about my roommate and you said a thing that was actually really wise?? what was it",
+      "recall": true,
+      "freshSearch": false,
+      "note": "rambling; earlier answer"
+    },
+    {
+      "id": "r76",
+      "message": "remember when they said petrol would have 27% ethanol? has that started yet",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP remember/said; policy status, not a past chat"
+    },
+    {
+      "id": "r77",
+      "message": "In SQL how do I get the previous row's value alongside the current one",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP previous; coding"
+    },
+    {
+      "id": "r78",
+      "message": "That tongue twister! The one you made for my son! He wants it again!",
+      "recall": true,
+      "freshSearch": false,
+      "note": "excited parent; earlier output"
+    },
+    {
+      "id": "r79",
+      "message": "whats trending on twitter",
+      "recall": false,
+      "freshSearch": true,
+      "note": "live"
+    },
+    {
+      "id": "r80",
+      "message": "So my granddaughter helped me type to you the other week about the ration card, and I've lost the page. Can you bring it back up dear?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "older user; earlier chat"
+    },
+    {
+      "id": "r81",
+      "message": "so earlier this evening there were sirens all over and someone said gas leak in vizag?? whats going on",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP earlier/said; breaking news"
+    },
+    {
+      "id": "r82",
+      "message": "i studied 3h20 yesterday n 2h45 today total?",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP yesterday/today; calculation"
+    },
+    {
+      "id": "r83",
+      "message": "ur first suggestion for the cafe name was better. what was it",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier suggestion"
+    },
+    {
+      "id": "r84",
+      "message": "How much is the fee for new passport now?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "current official fee"
+    },
+    {
+      "id": "r85",
+      "message": "मेरी सहेली ने कहा कि मैं मोटी हो गई हूँ, उसे क्या जवाब दूँ?",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP Hindi kaha=said; advice"
+    },
+    {
+      "id": "r86",
+      "message": "yo did messi play last nite",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP last nite; sports news"
+    },
+    {
+      "id": "r87",
+      "message": "Is raining today evening in Pune? I must take the bike",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP today; second-language; weather tool"
+    },
+    {
+      "id": "r88",
+      "message": "wait go back to that thing from thursday about notice boards",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier chat by weekday"
+    },
+    {
+      "id": "r89",
+      "message": "cheapest 5g plan jio vs airtel",
+      "recall": false,
+      "freshSearch": true,
+      "note": "current price comparison"
+    },
+    {
+      "id": "r90",
+      "message": "wind speed at marina beach now",
+      "recall": false,
+      "freshSearch": false,
+      "note": "weather tool"
+    },
+    {
+      "id": "r91",
+      "message": "Nah, revert to the plan from our last chat, the one with rest on Thursdays.",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier plan"
+    },
+    {
+      "id": "r92",
+      "message": "I turned 34 last Sunday so what year was I born",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP last Sunday; date maths"
+    },
+    {
+      "id": "r93",
+      "message": "What did past me say about never lending money to Rohit",
+      "recall": true,
+      "freshSearch": false,
+      "note": "user-told statement"
+    },
+    {
+      "id": "r94",
+      "message": "What did the jury decide in that Hollywood lawsuit everyone was discussing last month?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP discussing/last month; news"
+    },
+    {
+      "id": "r95",
+      "message": "If the webinar is 11am EST what time do I log in from here?",
+      "recall": false,
+      "freshSearch": false,
+      "note": "time zone calculation"
+    },
+    {
+      "id": "r96",
+      "message": "that long message i sent u abt my thesis, whats my actual research question in one line",
+      "recall": true,
+      "freshSearch": false,
+      "note": "user-told content"
+    },
+    {
+      "id": "r97",
+      "message": "आज संसद में क्या हुआ?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP Hindi aaj=today; news"
+    },
+    {
+      "id": "r98",
+      "message": "Per our prior correspondence regarding the partnership deed, what profit ratio did I specify?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "formal; user-told fact"
+    },
+    {
+      "id": "r99",
+      "message": "Has the author of Fourth Wing told fans when book four is due?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP told; upcoming release"
+    },
+    {
+      "id": "r100",
+      "message": "tell me a bedtime story, one with a tortoise, i'm 6",
+      "recall": false,
+      "freshSearch": false,
+      "note": "child; creative"
+    },
+    {
+      "id": "r101",
+      "message": "Tell me every date I've asked you to keep track of.",
+      "recall": true,
+      "freshSearch": false,
+      "note": "aggregate of stored facts"
+    },
+    {
+      "id": "r102",
+      "message": "Has the EU AI Act come fully into force?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "current policy status"
+    },
+    {
+      "id": "r103",
+      "message": "the 5 interview qs. the ones from ur mock. resend",
+      "recall": true,
+      "freshSearch": false,
+      "note": "terse; earlier output"
+    },
+    {
+      "id": "r104",
+      "message": "What did critics write about the new Mani Ratnam film that came out Friday?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP did/Friday; recent reviews"
+    },
+    {
+      "id": "r105",
+      "message": "Whats the opposite of 'remember'",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP remember; language"
+    },
+    {
+      "id": "r106",
+      "message": "Is it me or did you give me a different figure for the paint quantity the first time?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "compares with an earlier answer"
+    },
+    {
+      "id": "r107",
+      "message": "concert tickets coldplay india any dates??",
+      "recall": false,
+      "freshSearch": true,
+      "note": "upcoming event"
+    },
+    {
+      "id": "r108",
+      "message": "Good evening. Kindly share once more the reply you had prepared for the housing society secretary.",
+      "recall": true,
+      "freshSearch": false,
+      "note": "formal; earlier output"
+    },
+    {
+      "id": "r109",
+      "message": "My neighbour was telling me they've raised the senior citizen train concession, is it so?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP telling me; policy news"
+    },
+    {
+      "id": "r110",
+      "message": "my linter was fine an hour ago now it says 'x is not defined' for a global in the browser",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP ago; coding"
+    },
+    {
+      "id": "r111",
+      "message": "How tall did I say the bookshelf could be, max?",
+      "recall": true,
+      "freshSearch": false,
+      "note": "user-told constraint"
+    },
+    {
+      "id": "r112",
+      "message": "Dear assistant, please provide the name of the present Governor of Tamil Nadu.",
+      "recall": false,
+      "freshSearch": true,
+      "note": "formal; office holder"
+    },
+    {
+      "id": "r113",
+      "message": "why do cats knead",
+      "recall": false,
+      "freshSearch": false,
+      "note": "stable knowledge"
+    },
+    {
+      "id": "r114",
+      "message": "पिछली बार तुमने जो शेर सुनाया था, वो फिर से सुनाओ",
+      "recall": true,
+      "freshSearch": false,
+      "note": "Hindi: earlier output"
+    },
+    {
+      "id": "r115",
+      "message": "From today call me Captain",
+      "recall": false,
+      "freshSearch": false,
+      "note": "TRAP today; save preference"
+    },
+    {
+      "id": "r116",
+      "message": "the pasta shape, the weird one, you told me what it's called, starts with c i think",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier answer, vague"
+    },
+    {
+      "id": "r117",
+      "message": "Is school closed tomorrow in Chennai, the collector said something about rain holiday",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP said; live local notice"
+    },
+    {
+      "id": "r118",
+      "message": "note down: gas cylinder booked on 9th, delivery by 13th",
+      "recall": false,
+      "freshSearch": false,
+      "note": "save request"
+    },
+    {
+      "id": "r119",
+      "message": "You'd worked out how many bricks I'd need for the garden wall. I've misplaced the figure.",
+      "recall": true,
+      "freshSearch": false,
+      "note": "earlier calculation"
+    },
+    {
+      "id": "r120",
+      "message": "¿Quién ganó anoche el partido del Barça?",
+      "recall": false,
+      "freshSearch": true,
+      "note": "TRAP Spanish anoche=last night; score"
+    }
+  ],
+  "retrieval": {
+    "history": [
+      {
+        "key": "h1",
+        "date": "2026-08-03",
+        "question": "Rust says cannot borrow as mutable because it is also borrowed as immutable",
+        "answer": "You are holding a reference into the vector while pushing to it. Copy the value out or end the first borrow before you push. Cloning is acceptable here since the items are small."
+      },
+      {
+        "key": "h2",
+        "date": "2026-08-15",
+        "question": "Riverpod or Bloc for state in my Flutter app?",
+        "answer": "Riverpod suits a solo project because it has less boilerplate and is easy to test. Bloc pays off when a large team needs strict event logs. Start with one provider per screen."
+      },
+      {
+        "key": "h3",
+        "date": "2026-09-08",
+        "question": "During git rebase I keep resolving the same conflict on every commit",
+        "answer": "Turn on rerere so git reuses your earlier resolution. Squashing your fixup commits before rebasing also cuts the repeats. If it gets messy, abort and merge instead."
+      },
+      {
+        "key": "h4",
+        "date": "2026-09-29",
+        "question": "How many Kafka partitions should my orders topic have?",
+        "answer": "Start with 12, since that divides evenly among 2, 3, 4 or 6 consumers. Key by order ID to keep the order of events per order. Adding partitions later changes which key goes where, so leave headroom now."
+      },
+      {
+        "key": "h5",
+        "date": "2026-10-13",
+        "question": "CSS grid or flexbox for a page of product cards?",
+        "answer": "Use grid with auto-fit and minmax of 240px so the cards wrap evenly. Flexbox leaves an awkward stretched last row. Use flex inside each card to push the button to the bottom."
+      },
+      {
+        "key": "h6",
+        "date": "2026-10-27",
+        "question": "My Raspberry Pi home server keeps corrupting its SD card",
+        "answer": "Constant log writes and power cuts are killing it. Boot from a small USB SSD instead and use the official power supply. Move logs to RAM if you must stay on the card."
+      },
+      {
+        "key": "h7",
+        "date": "2026-11-04",
+        "question": "Payment webhook fires twice and I create two orders",
+        "answer": "Store the event ID from the provider with a unique constraint and ignore repeats. Return 200 quickly and do the work in a queue. Never rely on timing to detect duplicates."
+      },
+      {
+        "key": "h8",
+        "date": "2026-11-09",
+        "question": "One of my Playwright tests fails randomly in CI",
+        "answer": "It is racing the network response after the click. Replace the fixed timeout with an assertion that waits for the row to appear. Turn on traces for the first retry so you can see the failure."
+      },
+      {
+        "key": "h9",
+        "date": "2026-08-06",
+        "question": "Do I need GST registration as a freelance designer?",
+        "answer": "You need it once your services cross 20 lakh rupees in a year. Below that it is optional. Foreign clients count as exports, so ask a CA about filing an LUT if you register."
+      },
+      {
+        "key": "h10",
+        "date": "2026-08-21",
+        "question": "Which credit card suits me, I fly about 10 times a year?",
+        "answer": "The Axis Atlas fits, because its miles transfer to airlines and you get lounge visits. The annual fee pays for itself at your spend. Avoid using it for rent or fuel."
+      },
+      {
+        "key": "h11",
+        "date": "2026-10-16",
+        "question": "I've stopped flying for work, should I keep the Atlas card?",
+        "answer": "No, close it before the renewal fee is charged. Use the miles first, then move to the SBI Cashback card, which gives a flat return on online spending. That matches how you spend now."
+      },
+      {
+        "key": "h12",
+        "date": "2026-09-11",
+        "question": "A client is 45 days late paying my invoice, how do I push?",
+        "answer": "Send a short, polite reminder with the invoice attached and a fixed date. After a week, pause the work and mention the late fee in your contract. Call the accounts team directly rather than your contact."
+      },
+      {
+        "key": "h13",
+        "date": "2026-10-02",
+        "question": "Which trademark class should my home bakery file under?",
+        "answer": "File in class 30 for the baked goods themselves. Add class 43 only if you plan to run a cafe. Search the public register for similar names before you pay the fee."
+      },
+      {
+        "key": "h14",
+        "date": "2026-10-30",
+        "question": "Gold ETF or jewellery if I only want to invest?",
+        "answer": "Choose the ETF. Jewellery loses 10 to 20 percent to making charges the day you buy it. Keep gold to about a tenth of your portfolio."
+      },
+      {
+        "key": "h15",
+        "date": "2026-11-06",
+        "question": "Health cover for my parents, both over 62, is getting expensive",
+        "answer": "Take a base policy of 5 lakh and add a super top-up of 20 lakh. That costs far less than one large policy. Check the waiting period for his existing diabetes."
+      },
+      {
+        "key": "h16",
+        "date": "2026-11-10",
+        "question": "When are advance tax instalments due and how much each time?",
+        "answer": "The dates are 15 June, 15 September, 15 December and 15 March. You should have paid 15, 45, 75 and 100 percent by those dates. The next one for you is 15 December."
+      },
+      {
+        "key": "h17",
+        "date": "2026-08-10",
+        "question": "6 days in Bali, which areas should we stay in?",
+        "answer": "Do three nights in Ubud for rice terraces and temples, then three in Sanur or Uluwatu for the beach. Skip Kuta. Hire a driver by the day instead of renting a scooter."
+      },
+      {
+        "key": "h18",
+        "date": "2026-08-27",
+        "question": "Is Meghalaya doable in the rains?",
+        "answer": "Yes, but plan slowly. The living root bridge at Nongriat has about 3,000 steps that get slippery. Keep a spare day in Cherrapunji because fog can hide everything."
+      },
+      {
+        "key": "h19",
+        "date": "2026-09-16",
+        "question": "Rajasthan with my parents, both have bad knees",
+        "answer": "Keep to Udaipur and Jodhpur with three nights each and a private car. Mehrangarh has a lift, which helps. Avoid Chittorgarh and Kumbhalgarh because of the climbs."
+      },
+      {
+        "key": "h20",
+        "date": "2026-10-07",
+        "question": "What is Tbilisi like in December?",
+        "answer": "Cold, around 0 to 8 degrees, with few tourists and Christmas lights. The sulphur baths are best at this time. Take a day trip to Kazbegi only if the road is clear of snow."
+      },
+      {
+        "key": "h21",
+        "date": "2026-10-21",
+        "question": "When should I go to the Rann of Kutch?",
+        "answer": "Aim for a full moon between December and February, when the salt is dry and white. Tents near Dhordo sell out early. Bhuj is the nearest station and airport."
+      },
+      {
+        "key": "h22",
+        "date": "2026-11-01",
+        "question": "First flight with our 7 month old, any tips?",
+        "answer": "Feed during take-off and landing to ease ear pressure. Ask for a bassinet seat when you book. Carry twice the nappies you think you need and a spare top for yourself."
+      },
+      {
+        "key": "h23",
+        "date": "2026-08-12",
+        "question": "What hydration for cold fermented pizza dough in a home oven?",
+        "answer": "Go for 65 percent with a strong flour. Rest it in the fridge for 48 hours and bring it out two hours before baking. Heat your steel for 45 minutes at the highest setting."
+      },
+      {
+        "key": "h24",
+        "date": "2026-09-03",
+        "question": "How do I make rasam powder like my grandmother's?",
+        "answer": "Dry roast coriander seed, toor dal, pepper, cumin and red chillies separately. Cool and grind them coarsely with a little hing. Keep it in a glass jar and use it within two months."
+      },
+      {
+        "key": "h25",
+        "date": "2026-09-24",
+        "question": "Why does my baked cheesecake crack on top?",
+        "answer": "It is overbaked or cooled too fast. Take it out while the centre still wobbles and leave it in the switched-off oven for an hour. A water bath keeps the heat gentle."
+      },
+      {
+        "key": "h26",
+        "date": "2026-10-10",
+        "question": "My hummus is grainy, how do I get it silky?",
+        "answer": "Boil the chickpeas with baking soda until they fall apart. Blend the tahini, lemon and ice water first, then add the warm chickpeas. Run the blender for a full four minutes."
+      },
+      {
+        "key": "h27",
+        "date": "2026-10-28",
+        "question": "How do I rescue a rusty cast iron tawa?",
+        "answer": "Scrub it with steel wool and salt, then dry it on the flame. Rub on a very thin coat of linseed or sunflower oil and heat until it stops smoking. Repeat four times."
+      },
+      {
+        "key": "h28",
+        "date": "2026-11-07",
+        "question": "Rogan josh without onions, the Kashmiri Pandit way?",
+        "answer": "Use curd, fennel powder, dry ginger and Kashmiri chilli, with hing in mustard oil. Brown the mutton well before adding the whisked curd. Simmer for about 90 minutes on low."
+      },
+      {
+        "key": "h29",
+        "date": "2026-10-19",
+        "question": "Is jaggery any safer than sugar for a diabetic?",
+        "answer": "Not really. It raises blood glucose nearly as much, and the extra minerals are tiny. Count it as sugar and keep the portion small."
+      },
+      {
+        "key": "h30",
+        "date": "2026-08-17",
+        "question": "I keep mixing up the trigonometric identities before my exam",
+        "answer": "Learn only sin squared plus cos squared equals one, and derive the other two by dividing. Do ten proofs a day working from the harder side. Write the angle sum formulas on one card."
+      },
+      {
+        "key": "h31",
+        "date": "2026-09-06",
+        "question": "Review my statement of purpose for a master's in the Netherlands",
+        "answer": "Open with the flood mapping project instead of your childhood. Cut the list of courses and name two professors whose work fits. Bring it down to 700 words."
+      },
+      {
+        "key": "h32",
+        "date": "2026-09-21",
+        "question": "Explain light and dark reactions of photosynthesis for class 10",
+        "answer": "The light reaction happens in the thylakoid, splits water and makes ATP and NADPH. The dark reaction happens in the stroma and uses these to build sugar from carbon dioxide. Dark only means it does not need light directly."
+      },
+      {
+        "key": "h33",
+        "date": "2026-10-06",
+        "question": "CBSE or IB for our son starting class 6?",
+        "answer": "We went with CBSE since you plan to stay in India and it lines up with entrance exams. IB costs three times as much. Add a debate or art class to balance the workload."
+      },
+      {
+        "key": "h34",
+        "date": "2026-11-02",
+        "question": "I'm being transferred to Dubai next year, does that alter the school choice?",
+        "answer": "Yes, IB now makes more sense than CBSE because he may move schools again. The transfer between countries is smoother. Apply by January since the seats go early."
+      },
+      {
+        "key": "h35",
+        "date": "2026-10-24",
+        "question": "Any way to memorise the first 20 elements quickly?",
+        "answer": "Use a silly sentence with the first letters and say it aloud twice a day. Then practise by writing the blank table from memory. Group them by column so the properties stick too."
+      },
+      {
+        "key": "h36",
+        "date": "2026-11-05",
+        "question": "How do I stand out in an MBA group discussion?",
+        "answer": "Speak within the first two minutes but do not fight to be first. Bring one number or example and build on what others say. A short summary at the end is remembered."
+      },
+      {
+        "key": "h37",
+        "date": "2026-08-19",
+        "question": "How does my father submit his pension life certificate from home?",
+        "answer": "Use the Jeevan Pramaan app with face authentication on an Android phone. He needs his Aadhaar and PPO number. It is normally due in November each year."
+      },
+      {
+        "key": "h38",
+        "date": "2026-09-01",
+        "question": "How do I move WhatsApp chats to a new Android phone?",
+        "answer": "Back up to Google Drive on the old phone first. Install WhatsApp on the new one with the same number and tap Restore. Keep the old phone until you have checked the photos."
+      },
+      {
+        "key": "h39",
+        "date": "2026-09-18",
+        "question": "Dad refuses to wear his hearing aid, says it's too noisy",
+        "answer": "The volume is probably not tuned for him, so book a refitting with the audiologist. Start with one hour a day in a quiet room. Ask about models with better noise reduction."
+      },
+      {
+        "key": "h40",
+        "date": "2026-10-04",
+        "question": "Soundbar connected by HDMI but no sound from the TV",
+        "answer": "Plug it into the port marked ARC and turn on CEC in the TV settings. Set the audio output to external speaker. If it is still silent, change the format to PCM."
+      },
+      {
+        "key": "h41",
+        "date": "2026-10-20",
+        "question": "How do I stop all these spam calls?",
+        "answer": "Register for full DND by sending a message to 1909. Turn on the spam filter in your phone app. Report repeat callers through the Chakshu portal."
+      },
+      {
+        "key": "h42",
+        "date": "2026-11-08",
+        "question": "Printer shows offline though the wifi is fine",
+        "answer": "The printer probably got a new IP address. Remove it from the computer and add it again. Reserve its address in the router so this does not return."
+      },
+      {
+        "key": "h43",
+        "date": "2026-08-25",
+        "question": "Burning in my chest every night after dinner",
+        "answer": "That sounds like acid reflux. Eat three hours before bed, raise the head of the bed and cut down on fried food and coffee. See a doctor soon if you have trouble swallowing or pain in the arm."
+      },
+      {
+        "key": "h44",
+        "date": "2026-09-13",
+        "question": "My contact lenses feel dry by afternoon",
+        "answer": "Try daily disposables in silicone hydrogel and limit wear to eight hours. Use preservative-free drops made for lenses. Never rinse them in tap water."
+      },
+      {
+        "key": "h45",
+        "date": "2026-10-01",
+        "question": "Outer elbow hurts when I lift a kettle",
+        "answer": "That is typical of tennis elbow. Do slow wrist lowering with a light weight every day for six weeks. Use a forearm strap for chores and avoid gripping hard."
+      },
+      {
+        "key": "h46",
+        "date": "2026-10-15",
+        "question": "Dandruff keeps returning even with medicated shampoo",
+        "answer": "Alternate ketoconazole with a zinc shampoo and leave each on for five minutes. Use it twice a week for a month, then weekly. Stop oiling your scalp overnight."
+      },
+      {
+        "key": "h47",
+        "date": "2026-10-29",
+        "question": "Ferritin is 11 and my hair is falling, are they linked?",
+        "answer": "They can be, since low iron stores often cause shedding. Doctors often suggest alternate day iron with vitamin C. Ask yours to find out why it is low."
+      },
+      {
+        "key": "h48",
+        "date": "2026-11-03",
+        "question": "Baby is teething and up all night, what helps?",
+        "answer": "Offer a chilled teething ring and rub the gums with a clean finger. Avoid numbing gels and amber necklaces. Ask the paediatrician about paracetamol by weight if nights are bad."
+      },
+      {
+        "key": "h49",
+        "date": "2026-08-30",
+        "question": "My watercolour paper buckles when it gets wet",
+        "answer": "Use 300 gsm cotton paper and tape all four sides to a board. For lighter sheets, soak and stretch them first. Painting on a block saves the trouble."
+      },
+      {
+        "key": "h50",
+        "date": "2026-09-26",
+        "question": "Which songs should I try first on the harmonica?",
+        "answer": "Start with Oh Susanna and Ode to Joy on a C diatonic. Practise getting single clean notes before you try bends. Ten minutes a day is enough."
+      },
+      {
+        "key": "h51",
+        "date": "2026-10-11",
+        "question": "How much yarn for a crochet baby blanket?",
+        "answer": "About 700 metres of DK yarn makes a 75 by 90 cm blanket. Use a 4.5 mm hook and a cotton blend that can go in the machine. Buy one extra ball from the same dye lot."
+      },
+      {
+        "key": "h52",
+        "date": "2026-10-22",
+        "question": "I run out of breath swimming freestyle after one length",
+        "answer": "You are holding your breath under water. Exhale steadily through your nose and turn only your mouth to the air. Slow your kick and rest 20 seconds between lengths."
+      },
+      {
+        "key": "h53",
+        "date": "2026-11-10",
+        "question": "Entry level turntable for my uncle's old records?",
+        "answer": "The Audio-Technica LP60X is a safe start and has a built-in preamp. Avoid suitcase players because they wear the grooves. Clean the records with a carbon brush before each play."
+      },
+      {
+        "key": "h54",
+        "date": "2026-08-22",
+        "question": "Ants have taken over the kitchen counter",
+        "answer": "Wipe the trail with vinegar and place borax and sugar bait near the entry point. Seal the crack once they stop coming. Don't spray, because it scatters the colony."
+      },
+      {
+        "key": "h55",
+        "date": "2026-09-10",
+        "question": "Wooden door sticks in the monsoon",
+        "answer": "The wood has swollen with moisture. Rub candle wax on the edge for now and plane it only after the rains. Seal the top and bottom edges so it does not take in water next year."
+      },
+      {
+        "key": "h56",
+        "date": "2026-10-31",
+        "question": "Our cat is shredding the sofa",
+        "answer": "Put a tall sisal post right beside the sofa and rub catnip on it. Cover the arms with double-sided tape for a few weeks. Trim the claws every fortnight."
+      },
+      {
+        "key": "h57",
+        "date": "2026-10-09",
+        "question": "Robot vacuum or cordless stick for a 3BHK with a dog?",
+        "answer": "Get the robot with a self-emptying dock for daily hair. Keep a cheap handheld for stairs and sofas. A cordless stick alone means you vacuum every day yourself."
+      },
+      {
+        "key": "h58",
+        "date": "2026-09-04",
+        "question": "गृह प्रवेश के लिए निमंत्रण संदेश लिख दो",
+        "answer": "संदेश में परिवार की ओर से स्नेहपूर्वक बुलावा है और पूजा का समय सुबह 9 बजे लिखा है। उसके बाद दोपहर के भोजन का न्योता है। अंत में पता और फोन नंबर की जगह छोड़ी गई है।"
+      },
+      {
+        "key": "h59",
+        "date": "2026-10-05",
+        "question": "टमाटर के पौधों में सफेद कीड़े लग गए हैं, क्या करूँ?",
+        "answer": "ये सफेद मक्खियाँ हो सकती हैं। नीम का तेल और थोड़ा साबुन पानी में मिलाकर हर पाँच दिन पर शाम को छिड़कें। पीले चिपचिपे कार्ड भी टाँग दें।"
+      },
+      {
+        "key": "h60",
+        "date": "2026-10-25",
+        "question": "माँ के साथ बैंक में जॉइंट खाता खोलने में क्या ध्यान रखूँ?",
+        "answer": "संचालन का तरीका 'आइदर ऑर सर्वाइवर' चुनें ताकि दोनों अलग-अलग पैसे निकाल सकें। दोनों का आधार और पैन लगेगा। नॉमिनी का नाम ज़रूर भरें।"
+      }
+    ],
+    "queries": [
+      {
+        "id": "q1",
+        "message": "riverpod/bloc?? which one u told me",
+        "relevant": [
+          "h2"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q2",
+        "message": "Kindly restate the number of Kafka partitions you proposed for the orders topic.",
+        "relevant": [
+          "h4"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q3",
+        "message": "sd card corruption on the pi, your fix pls",
+        "relevant": [
+          "h6"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q4",
+        "message": "I had a problem with the webhook creating two orders. You remember the solution?",
+        "relevant": [
+          "h7"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q5",
+        "message": "gst registration limit for freelancer, u had told",
+        "relevant": [
+          "h9"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q6",
+        "message": "Which credit card am I supposed to be using these days?",
+        "relevant": [
+          "h10",
+          "h11"
+        ],
+        "note": "topic: contradiction: h11 supersedes h10"
+      },
+      {
+        "id": "q7",
+        "message": "For my bakery, the trademark class was...?",
+        "relevant": [
+          "h13"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q8",
+        "message": "what did you think about gold etf against jewellery",
+        "relevant": [
+          "h14"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q9",
+        "message": "areas to stay in bali from our chat",
+        "relevant": [
+          "h17"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q10",
+        "message": "Dear, once you explained me the root bridge in Meghalaya, how many steps it has?",
+        "relevant": [
+          "h18"
+        ],
+        "note": "topic: second-language speaker"
+      },
+      {
+        "id": "q11",
+        "message": "pizza dough hydration number",
+        "relevant": [
+          "h23"
+        ],
+        "note": "topic: terse, implicit recall"
+      },
+      {
+        "id": "q12",
+        "message": "I'd like Grandma-style rasam powder again. Which things did you have me roast?",
+        "relevant": [
+          "h24"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q13",
+        "message": "cheesecake cracking, you gave reasons",
+        "relevant": [
+          "h25"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q14",
+        "message": "so for my son is it CBSE or IB, what did we conclude",
+        "relevant": [
+          "h33",
+          "h34"
+        ],
+        "note": "topic: contradiction: h34 supersedes h33"
+      },
+      {
+        "id": "q15",
+        "message": "What feedback did you have on my statement of purpose?",
+        "relevant": [
+          "h31"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q16",
+        "message": "How must my father do the pension life certificate, you wrote me steps",
+        "relevant": [
+          "h37"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q17",
+        "message": "wats the hook size n yarn for the crochet blanket",
+        "relevant": [
+          "h51"
+        ],
+        "note": "topic: typo style, implicit recall"
+      },
+      {
+        "id": "q18",
+        "message": "Dandruff shampoo routine you put together for me, please.",
+        "relevant": [
+          "h46"
+        ],
+        "note": "topic"
+      },
+      {
+        "id": "q19",
+        "message": "Hair fall and ferritin: what had you explained?",
+        "relevant": [
+          "h47"
+        ],
+        "note": "topic: h46 is dandruff"
+      },
+      {
+        "id": "q20",
+        "message": "जॉइंट खाते के लिए तुमने कौन सा विकल्प चुनने को कहा था?",
+        "relevant": [
+          "h60"
+        ],
+        "note": "topic: Hindi"
+      },
+      {
+        "id": "q21",
+        "message": "I was stuck in a loop fixing the identical clash commit after commit. There was a setting for it?",
+        "relevant": [
+          "h3"
+        ],
+        "note": "paraphrase: git rebase/rerere not named"
+      },
+      {
+        "id": "q22",
+        "message": "how do i make the shop items line up nicely, u chose one css way over other",
+        "relevant": [
+          "h5"
+        ],
+        "note": "paraphrase: grid vs flexbox"
+      },
+      {
+        "id": "q23",
+        "message": "That customer who wouldn't cough up the money, what was my next move going to be?",
+        "relevant": [
+          "h12"
+        ],
+        "note": "paraphrase: late invoice"
+      },
+      {
+        "id": "q24",
+        "message": "Where were we taking mum and dad so they wouldn't have to climb much?",
+        "relevant": [
+          "h19"
+        ],
+        "note": "paraphrase: Rajasthan with bad knees"
+      },
+      {
+        "id": "q25",
+        "message": "heartburn at bedtime, which habits did you want me to change",
+        "relevant": [
+          "h43"
+        ],
+        "note": "paraphrase: acid reflux"
+      },
+      {
+        "id": "q26",
+        "message": "the rusty pan, how many rounds of oil was it",
+        "relevant": [
+          "h27"
+        ],
+        "note": "paraphrase: cast iron tawa"
+      },
+      {
+        "id": "q27",
+        "message": "What was that way of getting the chickpea dip smooth?",
+        "relevant": [
+          "h26"
+        ],
+        "note": "paraphrase: hummus not named"
+      },
+      {
+        "id": "q28",
+        "message": "I couldn't lift the kettle without wincing, and you named the condition. Which?",
+        "relevant": [
+          "h45"
+        ],
+        "note": "paraphrase: tennis elbow"
+      },
+      {
+        "id": "q29",
+        "message": "The insects marching over my worktop: what was the bait made of?",
+        "relevant": [
+          "h54"
+        ],
+        "note": "paraphrase: ants"
+      },
+      {
+        "id": "q30",
+        "message": "my old man won't keep that thing in his ear, what did you propose",
+        "relevant": [
+          "h39"
+        ],
+        "note": "paraphrase: hearing aid"
+      },
+      {
+        "id": "q31",
+        "message": "What spray did you suggest for the white bugs on my vegetable plants?",
+        "relevant": [
+          "h59"
+        ],
+        "note": "paraphrase: English query, Hindi record"
+      },
+      {
+        "id": "q32",
+        "message": "why was i gasping in the pool, technique wise",
+        "relevant": [
+          "h52"
+        ],
+        "note": "paraphrase: freestyle breathing"
+      },
+      {
+        "id": "q33",
+        "message": "list what ive asked u this week so far",
+        "relevant": [
+          "h8",
+          "h16",
+          "h53"
+        ],
+        "note": "date: 9-11 Nov; week starts Monday"
+      },
+      {
+        "id": "q34",
+        "message": "On Independence Day I was asking you something technical. Remind me?",
+        "relevant": [
+          "h2"
+        ],
+        "note": "date: 2026-08-15"
+      },
+      {
+        "id": "q35",
+        "message": "What was my query on the 19th of last month?",
+        "relevant": [
+          "h29"
+        ],
+        "note": "date: 2026-10-19"
+      },
+      {
+        "id": "q36",
+        "message": "ten days ago, what did i want to know",
+        "relevant": [
+          "h22"
+        ],
+        "note": "date: 2026-11-01"
+      },
+      {
+        "id": "q37",
+        "message": "The issue from last Wednesday with duplicate payments, how was it to be solved?",
+        "relevant": [
+          "h7"
+        ],
+        "note": "date: 2026-11-04, a week before today"
+      },
+      {
+        "id": "q38",
+        "message": "Saturday I asked for a recipe, which spices were in it?",
+        "relevant": [
+          "h28"
+        ],
+        "note": "date: 2026-11-07"
+      },
+      {
+        "id": "q39",
+        "message": "Please give an overview of our chats in the first week of October.",
+        "relevant": [
+          "h13",
+          "h20",
+          "h33",
+          "h40",
+          "h45",
+          "h59"
+        ],
+        "note": "date: 1-7 October inclusive; includes a Hindi record"
+      },
+      {
+        "id": "q40",
+        "message": "kal maine tumse kya kya poocha tha?",
+        "relevant": [
+          "h16",
+          "h53"
+        ],
+        "note": "date: Hinglish: yesterday, 2026-11-10"
+      },
+      {
+        "id": "q41",
+        "message": "places I was thinking of travelling to, back in August",
+        "relevant": [
+          "h17",
+          "h18"
+        ],
+        "note": "date: month + topic"
+      },
+      {
+        "id": "q42",
+        "message": "halloween chat, what was it on",
+        "relevant": [
+          "h56"
+        ],
+        "note": "date: 2026-10-31"
+      },
+      {
+        "id": "q43",
+        "message": "which pizza oven did you say to get",
+        "relevant": [],
+        "note": "no-match: shares pizza with h23"
+      },
+      {
+        "id": "q44",
+        "message": "What did we work out about my credit score?",
+        "relevant": [],
+        "note": "no-match: shares credit with h10, h11"
+      },
+      {
+        "id": "q45",
+        "message": "You drafted a patent application summary for me, where is it?",
+        "relevant": [],
+        "note": "no-match: shares filing theme with h13"
+      },
+      {
+        "id": "q46",
+        "message": "cat food brand u recommended",
+        "relevant": [],
+        "note": "no-match: shares cat with h56"
+      },
+      {
+        "id": "q47",
+        "message": "What were the notes you made for me on acid rain?",
+        "relevant": [],
+        "note": "no-match: shares acid with h43, school notes with h32"
+      },
+      {
+        "id": "q48",
+        "message": "I asked you about root canal cost, what was the range?",
+        "relevant": [],
+        "note": "no-match: shares root with h18"
+      },
+      {
+        "id": "q49",
+        "message": "the piano songs for beginners you listed",
+        "relevant": [],
+        "note": "no-match: shares songs/first with h50"
+      },
+      {
+        "id": "q50",
+        "message": "What did you say regarding my father's driving licence renewal?",
+        "relevant": [],
+        "note": "no-match: shares father with h37, h39"
+      }
+    ]
+  }
+}

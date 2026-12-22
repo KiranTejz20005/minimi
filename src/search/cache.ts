@@ -26,13 +26,15 @@ export function cacheKey(input: SearchInput): string {
     start_date: input.start_date ?? "",
     domains: normalizeDomains(input.domains),
     topic: input.topic ?? "general",
+    // Tavily and the keyless fallback return different results: adding a key must not keep serving the old ones.
+    provider: getConfig().TAVILY_API_KEY?.trim() ? "tavily" : "free",
   };
   return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 }
 
 export const searchCacheKey = cacheKey;
 
-export function getCached(key: string): TrimmedResult[] | null {
+export function getCached(key: string): { results: TrimmedResult[]; retrievedAt: string } | null {
   const cfg = getConfig();
   const row = getDb()
     .prepare(`SELECT response, created_at FROM search_cache WHERE key = ?`)
@@ -48,7 +50,7 @@ export function getCached(key: string): TrimmedResult[] | null {
 
   try {
     const parsed = JSON.parse(row.response) as TrimmedResult[];
-    return Array.isArray(parsed) ? parsed : null;
+    return Array.isArray(parsed) ? { results: parsed, retrievedAt: row.created_at } : null;
   } catch {
     return null;
   }
@@ -56,13 +58,15 @@ export function getCached(key: string): TrimmedResult[] | null {
 
 export const getSearchCache = getCached;
 
-export function setCached(key: string, results: TrimmedResult[]): void {
+export function setCached(key: string, results: TrimmedResult[], retrievedAt: string = getClock().now().toISOString()): void {
+  const cutoff = new Date(getClock().now().getTime() - getConfig().SEARCH_CACHE_TTL_SEC * 1000).toISOString();
+  getDb().prepare(`DELETE FROM search_cache WHERE created_at < ?`).run(cutoff);
   getDb()
     .prepare(
       `INSERT INTO search_cache (key, response, created_at) VALUES (?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET response = excluded.response, created_at = excluded.created_at`,
     )
-    .run(key, JSON.stringify(results), getClock().now().toISOString());
+    .run(key, JSON.stringify(results), retrievedAt);
 }
 
 export const setSearchCache = setCached;

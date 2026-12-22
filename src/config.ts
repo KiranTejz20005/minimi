@@ -31,6 +31,10 @@ export const envSchema = z.object({
   MAX_STEPS: z.coerce.number().int().min(1).default(6),
   /** Global cap on executed (non-duplicate) tool calls per turn, across all tools. */
   MAX_TOOL_CALLS_PER_TURN: z.coerce.number().int().min(1).default(24),
+  /** Wall-clock budget for one turn (waiting for the user's approval does not count). Past it the model must answer with what it has. */
+  MAX_TURN_MS: z.coerce.number().int().min(1000).default(180_000),
+  /** A model stream that sends nothing for this long is treated as a dropped connection. */
+  LLM_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(120_000),
   /** Max tool calls running at the same time inside one step. */
   MAX_PARALLEL_TOOLS: z.coerce.number().int().min(1).default(6),
   /**

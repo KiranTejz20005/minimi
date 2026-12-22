@@ -22,6 +22,7 @@ type DigestJob = {
   turnId: string;
   asOf: string;
   enqueuedAt: number;
+  attempt?: number;
 };
 
 export type DigestSnapshot = {
@@ -40,6 +41,8 @@ export type DigestSnapshot = {
 
 const WINDOW_MS = 10 * 60_000;
 const BUCKETS = 48;
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 5_000;
 
 export class DigestQueue {
   private readonly queue: DigestJob[] = [];
@@ -181,6 +184,16 @@ ${answer.slice(0, 8000)}`,
       );
       this.store.setDigestMeta(job.turnId, parsed.topic, parsed.entities, 'done');
     } catch {
+      // Rate limits and malformed JSON usually pass on a second try. Until then the row stays "pending", so a restart retries it too.
+      const attempt = job.attempt ?? 1;
+      if (attempt < MAX_ATTEMPTS) {
+        setTimeout(() => {
+          this.queue.push({ ...job, attempt: attempt + 1, enqueuedAt: Date.now() });
+          this.logDepth();
+          void this.pump();
+        }, RETRY_DELAY_MS * attempt).unref();
+        return;
+      }
       this.store.setDigestMeta(job.turnId, '', [], 'failed');
     }
   }

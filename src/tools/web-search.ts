@@ -1,5 +1,5 @@
 import { getConfig } from "../config.js";
-import { getSearchRunner, parseSearchInput, WEB_SEARCH_TOOL } from "../search/tool.js";
+import { getSearchRunner, parseSearchInput, searchInputProblem, WEB_SEARCH_TOOL } from "../search/tool.js";
 import type { SearchInput } from "../search/types.js";
 import { ToolInputError, type ToolDefinition } from "./types.js";
 
@@ -13,9 +13,13 @@ function queryOf(raw: unknown): string {
     : "";
 }
 
+const queryKey = (q: string) => q.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{M}\p{N}+#]+/u).filter(Boolean).join(" ");
+
 /** web_search: Tavily with a keyless Bing fallback (see src/search). Citation numbers come from ctx.registry. */
 export const webSearchTool: ToolDefinition<SearchInput> = {
   name: "web_search",
+  title: "Web search",
+  category: "web",
   schema: WEB_SEARCH_TOOL,
   isSearch: true,
   approval: "network",
@@ -28,9 +32,12 @@ export const webSearchTool: ToolDefinition<SearchInput> = {
   label: (raw) => queryOf(raw) || "web search",
   validate: (raw) => {
     const parsed = parseSearchInput(raw);
-    if (!parsed) throw new ToolInputError("invalid web_search input");
+    if (!parsed) throw new ToolInputError(`invalid web_search input (${searchInputProblem(raw)})`);
     return parsed;
   },
+  // "postgres vs mysql" and "MySQL vs Postgres" are the same search: ignore case and punctuation, not word order ("Delhi to Mumbai" is not "Mumbai to Delhi").
+  dedupeKey: (i) =>
+    JSON.stringify([queryKey(i.query), i.start_date ?? "", [...(i.domains ?? [])].map((d) => d.toLowerCase()).sort(), i.topic ?? "general"]),
   run: async (input, ctx) => {
     const res = await getSearchRunner(ctx.searchProvider).run(input, ctx.registry, ctx.signal);
     return {

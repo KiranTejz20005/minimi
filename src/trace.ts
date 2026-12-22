@@ -1,7 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./clock.js";
+import { redactDeep } from "./util/redact.js";
 
 export type TraceStage =
+  /** What the message needs and why: { intent, recall, reason, confidence, freshSearch, complexity }. */
+  | "intent"
   | "temporal"
   | "retrieve"
   | "llm_step"
@@ -11,7 +14,9 @@ export type TraceStage =
   /** One row per tool call: { id, name, tool, label, step, error?, duplicate?, declined? } (`tool` = name, read by the Runs view). */
   | "tool"
   /** A model step stopped at the output limit: { step, kind: "answer" | "tool_call", action, label }. */
-  | "truncation";
+  | "truncation"
+  /** The turn failed: { error (redacted provider/internal message), label (what the user was told) }. */
+  | "error";
 
 export interface TraceWriter {
   start(): number;
@@ -46,7 +51,7 @@ export function createTraceWriter(
         stage,
         startedMs: now - started - durationMs,
         durationMs,
-        detail: detail ? JSON.stringify(detail) : undefined,
+        detail: detail ? JSON.stringify(redactDeep(detail)) : undefined,
       });
     },
     flush() {

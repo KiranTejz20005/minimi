@@ -22,6 +22,8 @@ export type Preferences = {
   webSearch: boolean;
   /** Recall earlier conversations by date/topic before answering. */
   memoryRecall: boolean;
+  /** Names of tools the user switched off, comma separated and sorted. */
+  disabledTools: string;
   notifyApprovals: Delivery;
   notifyFinished: Delivery;
   notifyFailed: Delivery;
@@ -42,6 +44,7 @@ export const PREF_DEFAULTS: Preferences = {
   useInstructions: true,
   webSearch: true,
   memoryRecall: true,
+  disabledTools: "",
   notifyApprovals: "browser",
   notifyFinished: "browser",
   notifyFailed: "browser",
@@ -59,6 +62,7 @@ type Rule =
   | { kind: "bool" }
   | { kind: "enum"; values: readonly string[] }
   | { kind: "tz" }
+  | { kind: "toolNames" }
   | { kind: "email" };
 
 const SCHEMA: { [K in keyof Preferences]: Rule } = {
@@ -75,6 +79,7 @@ const SCHEMA: { [K in keyof Preferences]: Rule } = {
   useInstructions: { kind: "bool" },
   webSearch: { kind: "bool" },
   memoryRecall: { kind: "bool" },
+  disabledTools: { kind: "toolNames" },
   notifyApprovals: { kind: "enum", values: ["browser", "off"] },
   notifyFinished: { kind: "enum", values: ["browser", "off"] },
   notifyFailed: { kind: "enum", values: ["browser", "off"] },
@@ -118,6 +123,12 @@ export function sanitizePrefs(input: unknown): PrefResult {
         if (typeof v !== "string" || !rule.values.includes(v)) return { ok: false, error: `${k} has an unsupported value.` };
         patch[k] = v;
         break;
+      case "toolNames": {
+        const names = typeof v === "string" ? [...new Set(v.split(",").map((s) => s.trim()).filter(Boolean))].sort() : null;
+        if (!names || names.length > 100 || names.some((n) => !/^[a-z][a-z0-9_]{1,63}$/.test(n))) return { ok: false, error: `${k} must be a comma-separated list of tool names.` };
+        patch[k] = names.join(",");
+        break;
+      }
       case "tz":
         if (typeof v !== "string" || (v !== "" && !isValidTimeZone(v))) return { ok: false, error: "Unknown time zone." };
         patch[k] = v;

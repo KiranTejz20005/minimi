@@ -224,7 +224,7 @@ describe("anthropic adapter: output limit and usage", () => {
     const done = doneOf(await collect(createAnthropicLlm("test-key")));
     expect(seen[0]!.max_tokens).toBe(8192);
     expect(done.stopReason).toBe("max_tokens");
-    expect(done.usage).toEqual({ inputTokens: 104, outputTokens: 5 });
+    expect(done.usage).toEqual({ inputTokens: 104, outputTokens: 5, cachedInputTokens: 90, cacheWriteInputTokens: 4 });
   });
 
   it("uses MAX_OUTPUT_TOKENS when it is above 8192", async () => {

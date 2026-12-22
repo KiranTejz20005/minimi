@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type RunDetail, type RunStep, type RunSummary } from "../api";
 import { approvals, usePendingApprovals, useRecentApprovals } from "../chat/approvals";
-import { approvalLineText, approvalLines, describeTool, humanizeTool, toolMeta, type ApprovalAction } from "../chat/tools";
+import { approvalLineText, approvalLines, approvalWording, describeTool, humanizeTool, toolMeta, type ApprovalAction } from "../chat/tools";
 
 /** One readable line per action ("Fetch page: https://..."), falling back to the plain query strings. */
 const approvalSummary = (queries: string[], actions?: ApprovalAction[]) => approvalLines(queries, actions).map(approvalLineText);
@@ -17,13 +17,18 @@ type Detail = { stage: string; label: string; sub: string; ms: number; tag?: str
 function describeStep(s: RunStep): Detail {
   const d = (s.detail ?? {}) as Record<string, any>;
   switch (s.stage) {
+    case "intent": {
+      const recall = ({ history: "look up earlier chats", personal: "look up what you told me", maybe: "check earlier chats quietly" } as Record<string, string>)[d.recall];
+      const plan = [recall, d.freshSearch ? "search the web" : ""].filter(Boolean).join(", ") || "answer directly";
+      return { stage: s.stage, label: "Understand the request", sub: `Plan: ${plan}${d.reason ? ` · ${d.reason}` : ""}`, ms: s.duration_ms, tag: "intent" };
+    }
     case "temporal":
       return { stage: s.stage, label: "Resolve time references", sub: d.refs ? `${d.refs} date reference${d.refs === 1 ? "" : "s"} found` : "No date references in the question", ms: s.duration_ms, tag: "temporal" };
     case "retrieve":
       return {
         stage: s.stage,
         label: "Recall from memory",
-        sub: d.kind === "hit" ? `Found ${(d.ids ?? []).length} earlier answer${(d.ids ?? []).length === 1 ? "" : "s"}` : d.kind === "miss" ? "Nothing saved for that date" : "Not needed for this question",
+        sub: d.kind === "hit" ? `Found ${(d.ids ?? []).length} earlier answer${(d.ids ?? []).length === 1 ? "" : "s"}` : d.kind === "miss" ? "Nothing saved that matches" : "Not needed for this question",
         ms: s.duration_ms,
         tag: "memory",
       };
@@ -136,7 +141,7 @@ export function RunsView({ selectedId, onSelect, onOpenChat }: { selectedId?: st
         id: a.id,
         title: approvalSummary(a.queries, a.actions)[0] || "Network access",
         detail: approvalSummary(a.queries, a.actions).join(" · "),
-        primary: approvalLines(a.queries, a.actions).every((l) => l.persistent) && a.actions?.length ? "Save to memory" : "Approve",
+        primary: approvalWording(approvalLines(a.queries, a.actions)).confirm,
         secondary: "Decline",
       })),
     [pending],

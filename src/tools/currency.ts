@@ -44,6 +44,9 @@ function money(n: number): string {
 
 export const currencyTool: ToolDefinition<Input> = {
   name: "convert_currency",
+  title: "Currency conversion",
+  about: "convert money at ECB reference rates",
+  category: "money",
   schema: CURRENCY_TOOL,
   effect: "read",
   approval: "network",

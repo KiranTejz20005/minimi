@@ -160,10 +160,32 @@ function audit(
   );
 }
 
+const ONE_VALUE =
+  /\b(?:favou?rite|preferred|name|birthday|birth date|age|address|phone|number|email|job|title|employer|company|city|hometown|size|height|weight|budget|deadline|time ?zone|diet|language|salary|manager|boss|car|bank|gym|username)\b(?:\s+\w+){0,2}\s*$/i;
+
+/** "My favourite colour is blue" -> what it is about and what it says. Only for statements that have one value at a time. */
+function singleValued(text: string): { about: string; value: string } | null {
+  const m = /^(.{2,120}?)\s+(is|are|=|lives? in|works? (?:at|for|as))\s+(.+)$/i.exec(text.trim());
+  if (!m) return null;
+  const verb = /^(is|are|=)$/i.test(m[2]!) ? "" : m[2]!.replace(/s\b/, "").toLowerCase();
+  // "My sister is a doctor" and "My sister is allergic to nuts" are both true; "my favourite colour is ..." has one answer.
+  if (!verb && !ONE_VALUE.test(m[1]!)) return null;
+  const about = [...tokenize(m[1]!), verb].filter(Boolean).join(" ");
+  // "I am"/"it is ..." says nothing about a topic, so two such sentences need not disagree.
+  return about ? { about, value: tokenize(m[3]!).join(" ") } : null;
+}
+
+/** Same topic, different value. The new statement is kept either way; the user decides what happens to the old one. */
+function contradicts(a: string, b: string): boolean {
+  const x = singleValued(a);
+  const y = singleValued(b);
+  return !!x && !!y && x.about === y.about && x.value !== y.value;
+}
+
 export function saveMemory(
   db: DatabaseSync,
   input: { text: string; turnId?: string | null; userId?: string },
-): { memory: SavedMemory; created: boolean } {
+): { memory: SavedMemory; created: boolean; conflicts: SavedMemory[] } {
   const userId = input.userId ?? DEFAULT_USER_ID;
   const text = validateMemoryText(input.text);
   const turnId = input.turnId ?? null;
@@ -171,7 +193,7 @@ export function saveMemory(
     const live = liveRows(db, userId);
     const key = dedupeForm(text);
     const existing = live.find((m) => dedupeForm(m.text) === key);
-    if (existing) return { memory: existing, created: false };
+    if (existing) return { memory: existing, created: false, conflicts: [] };
     if (live.length >= MAX_LIVE_MEMORIES) {
       throw new MemoryError("limit", `memory is full (${MAX_LIVE_MEMORIES} saved items); forget some before saving more`);
     }
@@ -186,7 +208,7 @@ export function saveMemory(
       turnId,
     );
     audit(db, id, "save", null, text, turnId, at);
-    return { memory: getMemory(db, id, userId)!, created: true };
+    return { memory: getMemory(db, id, userId)!, created: true, conflicts: live.filter((m) => contradicts(m.text, text)) };
   });
 }
 

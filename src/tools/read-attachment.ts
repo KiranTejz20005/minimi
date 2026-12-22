@@ -1,5 +1,5 @@
 import type { Tool } from "@anthropic-ai/sdk/resources/messages/messages.mjs";
-import { chunkDoc, searchChunks } from "../files/chunk.js";
+import { chunkDoc, searchChunks, type Chunk } from "../files/chunk.js";
 import { loadDoc, kindLabel, parseMeta, turnAttachmentScope, type AttachmentRow, type Doc, type TableSheet } from "../files/doc.js";
 import { esc, escText } from "../files/errors.js";
 import { columnStats, filterRows, type RowFilter } from "../files/table.js";
@@ -234,17 +234,34 @@ function readAction(row: AttachmentRow, input: Input): ToolResult {
   };
 }
 
+/** A chunk is ~1000 characters; table chunks can be longer because rows are never split. */
+const MAX_CHUNK_SHOWN = 1500;
+
+/** Chunks of recently searched files. Stored text never changes after upload, so id + length identifies it. */
+const chunkCache = new Map<string, Chunk[]>();
+const CHUNK_CACHE_FILES = 6;
+function chunksOf(row: AttachmentRow): Chunk[] {
+  const key = `${row.id}:${row.content.length}`;
+  let chunks = chunkCache.get(key);
+  if (chunks) chunkCache.delete(key);
+  else chunks = chunkDoc(loadDoc(row));
+  chunkCache.set(key, chunks);
+  if (chunkCache.size > CHUNK_CACHE_FILES) chunkCache.delete(chunkCache.keys().next().value!);
+  return chunks;
+}
+
 function searchAction(rows: AttachmentRow[], input: Input): ToolResult {
   const limit = Math.min(input.limit ?? 5, 10);
-  const hits: { row: AttachmentRow; chunk: ReturnType<typeof chunkDoc>[number]; score: number }[] = [];
-  for (const r of rows) for (const s of searchChunks(chunkDoc(loadDoc(r)), input.query!)) hits.push({ row: r, chunk: s.chunk, score: s.score });
-  hits.sort((a, b) => b.score - a.score);
+  // One corpus for all files: word rarity, and with it the scores, are only comparable when counted together.
+  const fileOf = new Map<Chunk, AttachmentRow>();
+  for (const r of rows) for (const c of chunksOf(r)) fileOf.set(c, r);
+  const hits = searchChunks([...fileOf.keys()], input.query!).map((s) => ({ row: fileOf.get(s.chunk)!, chunk: s.chunk, score: s.score }));
   const top = hits.slice(0, limit);
   if (!top.length) return { content: `<attachment_search query="${esc(input.query!)}" matches="0"/>`, label: input.query };
   let used = 0;
   const out: string[] = [];
   for (const h of top) {
-    const text = h.chunk.text.slice(0, 900);
+    const text = h.chunk.text.slice(0, MAX_CHUNK_SHOWN);
     if (used + text.length > MAX_SEARCH_CHARS) break;
     used += text.length;
     out.push(
@@ -283,7 +300,7 @@ function tableAction(row: AttachmentRow, input: Input): ToolResult {
   const stats = columnStats(header, data);
   const lines = [`sheet: ${sh.name}; rows matched: ${data.length} of ${Math.max(0, sh.rows.length - 1)};${filterNote} (statistics computed exactly on the matched rows)`, "columns:"];
   for (const s of stats) {
-    if (s.type === "number") lines.push(`- "${s.name}" number: count=${s.count} empty=${s.empty} min=${s.min} max=${s.max} sum=${s.sum} mean=${s.mean}`);
+    if (s.type === "number") lines.push(`- "${s.name}" number: count=${s.count} empty=${s.empty}${s.nonNumeric ? ` not_a_number=${s.nonNumeric} (left out)` : ""} min=${s.min} max=${s.max} sum=${s.sum} mean=${s.mean}`);
     else lines.push(`- "${s.name}" text: count=${s.count} empty=${s.empty} distinct=${s.distinct} top=${s.top.map((t) => `${JSON.stringify(t.value)}x${t.n}`).join(", ")}`);
   }
   const show = Math.min(input.limit ?? 10, 50);
@@ -305,6 +322,9 @@ function tableAction(row: AttachmentRow, input: Input): ToolResult {
 
 export const readAttachmentTool: ToolDefinition<Input> = {
   name: "read_attachment",
+  title: "Read files",
+  about: "look inside the files you upload",
+  category: "files",
   schema: READ_ATTACHMENT_TOOL,
   effect: "read",
   actionLabel: "Read attached file",

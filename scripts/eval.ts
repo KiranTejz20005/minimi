@@ -5,7 +5,8 @@ process.env.MAX_STEPS = "4";
 process.env.MAX_SEARCHES_PER_STEP = "12";
 process.env.MAX_SEARCHES_PER_TURN = "16";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync, mkdirSync, existsSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FixedClock } from "../src/clock.js";
@@ -58,13 +59,12 @@ const mockSearch = args.includes("--mock-search") || !args.includes("--live");
 const live = args.includes("--live");
 const onlyCase = args.find((a) => a.startsWith("--case="))?.split("=")[1];
 
+// Never the app's own database: mock results would land in its search cache and be served to real questions.
+const evalDir = mkdtempSync(join(tmpdir(), "minimi-eval-"));
+process.env.DB_PATH = join(evalDir, "cache.db");
+
 function makeDb(): DatabaseSync {
-  const dir = join(root, "data");
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const path = join(
-    dir,
-    `eval-${Date.now()}-${Math.random().toString(36).slice(2)}.db`,
-  );
+  const path = join(evalDir, `eval-${Date.now()}-${Math.random().toString(36).slice(2)}.db`);
   const db = new DatabaseSync(path);
   db.exec(readFileSync(join(root, "schema.sql"), "utf8"));
   return db;

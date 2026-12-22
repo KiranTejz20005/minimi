@@ -11,6 +11,7 @@ import {
 import { approvals } from "./approvals";
 import { approvalLines, approvalLineText, describeTool } from "./tools";
 import { notify } from "../shell/notify";
+import { retryPlan } from "./retry";
 import type { ChatSettings, RunInfo, SearchCardData, Toast, UiMessage } from "./types";
 
 interface Params {
@@ -39,6 +40,18 @@ const placeholder = (key: string): UiMessage => ({
   cards: [],
   memory: null,
   approval: null,
+});
+
+const userMessage = (key: string, content: string, atts: AttachmentRef[]): UiMessage => ({
+  key,
+  role: "user",
+  content,
+  turnId: null,
+  versions: [],
+  feedback: null,
+  sources: [],
+  searches: [],
+  attachments: atts.map((a) => ({ name: a.name })),
 });
 
 export function useChat(p: Params) {
@@ -110,19 +123,21 @@ export function useChat(p: Params) {
     });
   };
 
-  const load = useCallback(async (id: string): Promise<boolean> => {
+  /** Null when it failed, or when something newer (another chat, a new run) owns the screen by the time it arrives. */
+  const load = useCallback(async (id: string): Promise<ConversationDetail | null> => {
+    const run = runIdRef.current;
     try {
       const detail = await api.getConversation(id);
-      if (!mounted.current || convRef.current !== id) return false;
+      if (!mounted.current || convRef.current !== id || runIdRef.current !== run) return null;
       setMessages((prev) => mapDetail(detail, prev));
       setTitle(detail.conversation.title ?? "Chat");
       setUploads(detail.attachments);
-      return true;
+      return detail;
     } catch (e) {
-      if (mounted.current && convRef.current === id) {
+      if (mounted.current && convRef.current === id && runIdRef.current === run) {
         latest.current.toast(e instanceof Error ? e.message : "Couldn't load the conversation", "error");
       }
-      return false;
+      return null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -176,7 +191,8 @@ export function useChat(p: Params) {
           return [...prev, placeholder(`a${nA}`)];
         }
         const i = prev.map((m) => m.role).lastIndexOf("assistant");
-        if (i < 0) return prev;
+        // A question that never got an answer has no bubble to reuse; the one above it belongs to another question.
+        if (i < prev.length - 1) return [...prev, placeholder(`a${prev.filter((m) => m.role === "assistant").length}`)];
         const next = prev.slice();
         next[i] = placeholder(prev[i].key);
         return next;
@@ -323,6 +339,10 @@ export function useChat(p: Params) {
             answer += t;
             if (!raf) raf = requestAnimationFrame(flush);
           },
+          onAnswerReset: () => {
+            answer = "";
+            if (!raf) raf = requestAnimationFrame(flush);
+          },
           onSources: (s) => {
             const list: SourceRef[] = Object.entries(s)
               .map(([n, v]) => ({ n: Number(n), url: v.url, title: v.title || v.url, published_at: v.publishedAt ?? null }))
@@ -392,13 +412,29 @@ export function useChat(p: Params) {
         }
         if (id) await load(id);
         else setMessages((prev) => (prev.length && prev[prev.length - 1].streaming ? prev.slice(0, -1) : prev));
-        setError({ message, retry: () => (id ? regenerateRef.current() : void startRun(req, kind)) });
+        if (!alive()) return; // a new message was sent meanwhile
+        const known = new Set(snapshot.map((m) => m.id).filter((x): x is string => !!x));
+        const retry = async () => {
+          if (busyRef.current) return;
+          if (!id) return void startRun(req, kind);
+          // Ask the server what it kept: the connection may have dropped before or after the question or its answer was stored.
+          const detail = await load(id);
+          if (!detail || busyRef.current) return;
+          const plan = retryPlan(detail.messages, known, kind, req.message);
+          const { settings } = latest.current;
+          const again = { ...req, conversationId: id, model: settings.model, approvalMode: settings.approvalMode };
+          if (plan.kind === "regen") return void startRun({ ...again, regenerateTurnId: plan.turnId }, "regen");
+          setMessages((prev) => [...prev, userMessage(`u${prev.filter((m) => m.role === "user").length}`, req.message, [])]);
+          void startRun({ ...again, regenerateTurnId: undefined }, "send");
+        };
+        setError({ message, retry: () => void retry() });
         latest.current.onChanged();
         return;
       }
       if (id && (turnId || aborted)) {
         if (aborted) await new Promise((r) => setTimeout(r, 600));
-        if (alive() || (mounted.current && convRef.current === id)) await load(id);
+        // Sending right after Stop starts a new run: reloading now would wipe its live answer. It reloads when it ends.
+        if (alive()) await load(id);
       }
       latest.current.onChanged();
       if (turnId && !aborted && !failure) {
@@ -415,8 +451,6 @@ export function useChat(p: Params) {
     [load],
   );
 
-  const regenerateRef = useRef<() => void>(() => {});
-
   const send = useCallback(
     (text: string, atts: AttachmentRef[] = []): boolean => {
       const msg = text.trim();
@@ -431,20 +465,7 @@ export function useChat(p: Params) {
       };
       setMessages((prev) => {
         const nU = prev.filter((m) => m.role === "user").length;
-        return [
-          ...prev,
-          {
-            key: `u${nU}`,
-            role: "user",
-            content: msg,
-            turnId: null,
-            versions: [],
-            feedback: null,
-            sources: [],
-            searches: [],
-            attachments: atts.map((a) => ({ name: a.name })),
-          },
-        ];
+        return [...prev, userMessage(`u${nU}`, msg, atts)];
       });
       void startRun(req, "send");
       return true;
@@ -474,7 +495,6 @@ export function useChat(p: Params) {
       "regen",
     );
   }, [startRun]);
-  regenerateRef.current = regenerate;
 
   const stop = useCallback(() => {
     abortRef.current?.abort();

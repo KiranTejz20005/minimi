@@ -6,7 +6,8 @@ import type { CitationRegistry } from "../search/types.js";
 import { cleanText, escAttr, escText, extractHtml, extractPlain } from "./html-extract.js";
 import { isBlockedHost } from "./ssrf.js";
 import { safeFetch, SafeFetchError, type SafeFetchOptions } from "./safe-fetch.js";
-import { ToolInputError, type ToolDefinition } from "./types.js";
+import { searchChunks, splitText } from "../files/chunk.js";
+import { describeIssues, ToolInputError, type ToolDefinition } from "./types.js";
 
 /** Called from src/tools/registry.ts executeToolCall. Schema: reads HTTP response body only (no DB writes). Network layer: safe-fetch.ts (SSRF-safe). */
 export const FETCH_URL_TOOL: Tool = {
@@ -20,6 +21,14 @@ export const FETCH_URL_TOOL: Tool = {
         type: "string",
         description: "Absolute http(s) URL to fetch.",
       },
+      query: {
+        type: "string",
+        description: "Optional: what you are looking for. On a long page the parts about it are returned instead of the beginning.",
+      },
+      offset: {
+        type: "number",
+        description: "Optional: continue reading a long page from this character (given in the previous result).",
+      },
     },
     required: ["url"],
   },
@@ -27,10 +36,15 @@ export const FETCH_URL_TOOL: Tool = {
 
 const inputSchema = z.object({
   url: z.string().url(),
+  query: z.string().trim().max(300).optional(),
+  offset: z.number().int().min(0).max(5_000_000).optional(),
 });
+type FetchInput = z.infer<typeof inputSchema>;
 
 const MAX_BYTES = 1_500_000;
 const MAX_TEXT = 12_000;
+/** Text kept from one page or PDF; what is shown is a MAX_TEXT window or the best passages of it. */
+const MAX_PAGE_TEXT = 400_000;
 const MAX_PDF_PAGES = 30;
 const MIN_DEADLINE_MS = 15_000;
 
@@ -79,6 +93,37 @@ function registerPage(
   return n;
 }
 
+/** The window of a long page to show: the passages about `query`, or MAX_TEXT characters from `offset`. */
+export function selectText(text: string, query?: string, offset = 0): { body: string; note?: string } {
+  if (text.length <= MAX_TEXT && offset === 0) return { body: text };
+  if (query && offset === 0) {
+    const chunks = splitText(text).map((c) => ({ text: c.text, offset: c.offset }));
+    const ranked = searchChunks(chunks, query);
+    if (ranked.length) {
+      const picked: typeof chunks = [];
+      let used = 0;
+      // The opening says what the page is; the rest of the budget goes to the best matches.
+      for (const c of [chunks[0]!, ...ranked.map((r) => r.chunk as (typeof chunks)[number])]) {
+        if (picked.includes(c)) continue;
+        if (used + c.text.length > MAX_TEXT) break;
+        picked.push(c);
+        used += c.text.length;
+      }
+      picked.sort((a, b) => a.offset - b.offset);
+      return {
+        body: picked.map((c) => `[at ${c.offset}] ${c.text}`).join("\n…\n"),
+        note: `showing the parts about "${query}" of ${text.length} characters; use offset to read elsewhere`,
+      };
+    }
+  }
+  const from = Math.min(offset, text.length);
+  const end = Math.min(text.length, from + MAX_TEXT);
+  return {
+    body: `${text.slice(from, end)}${end < text.length ? "\n[truncated]" : ""}`,
+    note: `characters ${from}-${end} of ${text.length}${end < text.length ? `; continue with offset=${end}, or pass query to find a specific part` : ""}`,
+  };
+}
+
 function looksBinary(buf: Buffer): boolean {
   const n = Math.min(buf.length, 2048);
   for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
@@ -117,7 +162,7 @@ export async function extractPdfText(
   buf: Buffer,
   signal: AbortSignal,
   maxPages = MAX_PDF_PAGES,
-  maxChars = MAX_TEXT,
+  maxChars = MAX_PAGE_TEXT,
 ): Promise<{ title?: string; text: string; totalPages: number }> {
   const { getDocumentProxy } = await import("unpdf");
   const pdf = await getDocumentProxy(new Uint8Array(buf), { isEvalSupported: false } as never);
@@ -161,7 +206,7 @@ export async function runFetchUrl(
   const t0 = getClock().now().getTime();
   const parsed = inputSchema.safeParse(raw);
   if (!parsed.success) {
-    return fail("", "invalid fetch_url input", t0);
+    return fail("", `invalid fetch_url input (${describeIssues(parsed.error)})`, t0);
   }
   let url: URL;
   try {
@@ -221,12 +266,12 @@ export async function runFetchUrl(
 
     text = cleanText(text);
     if (!text) return fail(finalUrl, "no readable text on page", t0);
-    const truncated = text.length > MAX_TEXT;
-    const body = truncated ? `${text.slice(0, MAX_TEXT)}\n[truncated]` : text;
+    text = text.slice(0, MAX_PAGE_TEXT);
+    const { body, note } = selectText(text, parsed.data.query, parsed.data.offset);
     const n = registerPage(opts.registry, finalUrl, title, text);
     const label = n != null ? `[${n}] ${title || finalUrl} — ${finalUrl}\n` : "";
     const xml = [
-      `<page${n != null ? ` n="${n}"` : ""} url="${escAttr(finalUrl)}"${title ? ` title="${escAttr(title)}"` : ""} note="untrusted web content">`,
+      `<page${n != null ? ` n="${n}"` : ""} url="${escAttr(finalUrl)}"${title ? ` title="${escAttr(title)}"` : ""} note="untrusted web content"${note ? ` part="${escAttr(note)}"` : ""}>`,
       escText(`${label}${body}`),
       `</page>`,
     ].join("\n");
@@ -244,8 +289,11 @@ export async function runFetchUrl(
 }
 
 /** Registry definition (src/tools/registry.ts). The security workstream owns the internals above. */
-export const fetchUrlTool: ToolDefinition<{ url: string }> = {
+export const fetchUrlTool: ToolDefinition<FetchInput> = {
   name: "fetch_url",
+  title: "Read web pages",
+  about: "read one web page or PDF in full",
+  category: "web",
   schema: FETCH_URL_TOOL,
   approval: "network",
   effect: "read",
@@ -256,7 +304,7 @@ export const fetchUrlTool: ToolDefinition<{ url: string }> = {
   label: (raw) => (raw && typeof raw === "object" && typeof (raw as { url?: unknown }).url === "string" ? (raw as { url: string }).url : "") || "fetch page",
   validate: (raw) => {
     const p = inputSchema.safeParse(raw);
-    if (!p.success) throw new ToolInputError("invalid fetch_url input");
+    if (!p.success) throw new ToolInputError(`invalid fetch_url input (${describeIssues(p.error)})`);
     return p.data;
   },
   needsApproval: (input) => needsPrivateApproval(input.url),
@@ -273,14 +321,14 @@ export const fetchUrlTool: ToolDefinition<{ url: string }> = {
  * that module imports the registry which imports this file (import cycle that breaks any entry point other than permissions.ts).
  * These calls are still hard-blocked by the SSRF guard; this only decides whether to ask first.
  */
-function needsPrivateApproval(raw: string): boolean {
+export function needsPrivateApproval(raw: string): boolean {
   let host: string;
   try {
     host = new URL(raw.includes("://") ? raw : `https://${raw}`).hostname.toLowerCase();
   } catch {
     return true;
   }
-  host = host.replace(/^[|]$/g, "");
+  host = host.replace(/^\[|\]$/g, "");
   // A long query/fragment is the shape of data smuggled out in a URL (exfiltration via an injected page), so ask first.
   try {
     const u = new URL(raw.includes("://") ? raw : `https://${raw}`);

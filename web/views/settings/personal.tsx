@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type Delivery, type Integrations, type Preferences } from "../../api";
+import { api, type Delivery, type Integrations, type Preferences, type ToolInfo } from "../../api";
 import { useToast } from "../../shell/toast";
 import { Avatar, ConfirmDialog } from "../../shell/ui";
 import { errMsg, initials, useStored, useTheme, type ThemePref } from "../../shell/util";
@@ -83,6 +83,53 @@ export function ProfilePage({ prefs, save }: PageProps) {
   );
 }
 
+/* ── Tool switches ── */
+const CATEGORY_LABEL: Record<string, string> = { web: "Web", world: "Places and world", reference: "Reference", developer: "Developer", money: "Money", files: "Files", memory: "Memory", utility: "Utilities", tasks: "Tasks" };
+
+function ToolSwitches({ prefs, save }: PageProps) {
+  const [tools, setTools] = useState<ToolInfo[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => void api.tools().then((r) => setTools(r.tools)).catch(() => setFailed(true)), []);
+  const off = new Set(prefs.disabledTools.split(",").filter(Boolean));
+  const groups = new Map<string, ToolInfo[]>();
+  for (const t of tools ?? []) groups.set(t.category, [...(groups.get(t.category) ?? []), t]);
+  const set = (names: string[], on: boolean) => {
+    const next = new Set(off);
+    for (const n of names) on ? next.delete(n) : next.add(n);
+    void save({ disabledTools: [...next].join(",") });
+  };
+
+  if (failed) return <Notice>The list of tools could not be loaded. Reload the page to try again.</Notice>;
+  return (
+    <>
+      {[...groups].map(([category, list]) => {
+        const on = list.filter((t) => !off.has(t.name)).length;
+        const label = CATEGORY_LABEL[category] ?? category;
+        return (
+          <details key={category} className="st-tools">
+            <summary>
+              <span>{label}</span>
+              <small>{on === list.length ? `${on} on` : `${on} of ${list.length} on`}</small>
+            </summary>
+            <Card>
+              {list.length > 1 && (
+                <Row title={`All in ${label}`}>
+                  <Switch label={`All tools in ${label}`} checked={on === list.length} onChange={(v) => set(list.map((t) => t.name), v)} />
+                </Row>
+              )}
+              {list.map((t) => (
+                <Row key={t.name} title={t.title} desc={`${t.description}${t.network ? " · uses the internet" : ""}`}>
+                  <Switch label={t.title} checked={!off.has(t.name)} onChange={(v) => set([t.name], v)} />
+                </Row>
+              ))}
+            </Card>
+          </details>
+        );
+      })}
+    </>
+  );
+}
+
 /* ── Preferences ── */
 const MODEL_OPTS = [
   { value: "auto", label: "Auto", desc: "Picks a fast or strong model per question" },
@@ -144,6 +191,7 @@ export function PreferencesPage({ prefs, save }: PageProps) {
         <ToolTile icon={<Ic n="globe" size={15} />} title="Web search" desc="Looks things up when it needs fresh facts" checked={prefs.webSearch} onChange={(v) => void save({ webSearch: v })} />
         <ToolTile icon={<Ic n="memory" size={15} />} title="Memory" desc="Remembers and recalls what you asked on earlier days" checked={prefs.memoryRecall} onChange={(v) => void save({ memoryRecall: v })} />
       </div>
+      <ToolSwitches prefs={prefs} save={save} />
 
       <H2 sub="Added to every message you send, so you don't have to repeat yourself.">Custom instructions</H2>
       <Card>
