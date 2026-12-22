@@ -219,6 +219,44 @@ CREATE TABLE IF NOT EXISTS feed_status (
   at    TEXT NOT NULL
 );
 
+-- ── Recall index (additive; safe to re-run) ─────────────────────────────────
+-- Full-text index of finished turns. src/memory/turn-index.ts fills it lazily from rows marked dirty by the triggers
+-- below, so every existing and future writer of turns/messages keeps it correct without calling anything.
+CREATE TABLE IF NOT EXISTS turn_index (
+  rid     INTEGER PRIMARY KEY,
+  turn_id TEXT NOT NULL UNIQUE,
+  dirty   INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_turn_index_dirty ON turn_index(dirty) WHERE dirty = 1;
+CREATE INDEX IF NOT EXISTS idx_turns_user_msg ON turns(user_message_id);
+CREATE INDEX IF NOT EXISTS idx_turns_asst_msg ON turns(assistant_message_id);
+CREATE INDEX IF NOT EXISTS idx_turns_conv ON turns(conversation_id, created_at);
+CREATE VIRTUAL TABLE IF NOT EXISTS turns_fts USING fts5(
+  question, answer, topic, tokenize = "unicode61 remove_diacritics 0 categories 'L* N* M* Co'"
+);
+CREATE TRIGGER IF NOT EXISTS trg_turn_index_insert AFTER INSERT ON turns BEGIN
+  INSERT OR IGNORE INTO turn_index (turn_id, dirty) VALUES (new.id, 1);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_turn_index_update AFTER UPDATE OF user_message_id, assistant_message_id, status, topic, entities ON turns BEGIN
+  UPDATE turn_index SET dirty = 1 WHERE turn_id = new.id;
+END;
+CREATE TRIGGER IF NOT EXISTS trg_turn_index_message AFTER UPDATE OF content ON messages BEGIN
+  UPDATE turn_index SET dirty = 1 WHERE turn_id IN (SELECT id FROM turns WHERE user_message_id = new.id OR assistant_message_id = new.id);
+END;
+CREATE TRIGGER IF NOT EXISTS trg_turn_index_delete AFTER DELETE ON turns BEGIN
+  DELETE FROM turns_fts WHERE rowid = (SELECT rid FROM turn_index WHERE turn_id = old.id);
+  DELETE FROM turn_index WHERE turn_id = old.id;
+END;
+
+-- Rolling summary of the part of a long chat that no longer fits the history budget (written off the request path).
+CREATE TABLE IF NOT EXISTS conversation_summaries (
+  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+  summary         TEXT NOT NULL,
+  through_message TEXT NOT NULL,          -- id of the last message covered
+  message_count   INTEGER NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+
 -- To-do items the user asked the agent to keep (manage_tasks). Survive chat deletion, like saved_memories. Additive; safe to re-run.
 CREATE TABLE IF NOT EXISTS tasks (
   id           TEXT PRIMARY KEY,

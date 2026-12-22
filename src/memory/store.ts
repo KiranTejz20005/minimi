@@ -415,7 +415,7 @@ export class MemoryStore {
     const rows = this.db
       .prepare(
         `${TURN_SELECT}
-         WHERE t.user_id = ? AND t.local_date >= ? AND t.local_date <= ? AND t.status != 'aborted'
+         WHERE t.user_id = ? AND t.local_date >= ? AND t.local_date <= ? AND t.status = 'ok' AND t.assistant_message_id IS NOT NULL
          ORDER BY t.created_at`,
       )
       .all(userId, start, end) as Record<string, unknown>[];
@@ -426,22 +426,31 @@ export class MemoryStore {
     const rows = this.db
       .prepare(
         `${TURN_SELECT}
-         WHERE t.user_id = ? AND t.status != 'aborted'
+         WHERE t.user_id = ? AND t.status = 'ok' AND t.assistant_message_id IS NOT NULL
          ORDER BY t.created_at DESC`,
       )
       .all(userId) as Record<string, unknown>[];
     return rows.map(mapTurnWithContent);
   }
 
-  nearestTurn(targetDate: string, userId = "local"): TurnWithContent | null {
+  /** Finished turns by id (unknown ids are absent). */
+  turnsByIds(ids: string[]): Map<string, TurnWithContent> {
+    if (!ids.length) return new Map();
+    const rows = this.db.prepare(`${TURN_SELECT} WHERE t.id IN (${ids.map(() => "?").join(",")})`).all(...ids) as Record<string, unknown>[];
+    return new Map(rows.map((r) => [String(r.id), mapTurnWithContent(r)]));
+  }
+
+  nearestTurn(targetDate: string, opts: { excludeTurnIds?: readonly string[]; userId?: string } = {}): TurnWithContent | null {
+    const exclude = opts.excludeTurnIds ?? [];
     const row = this.db
       .prepare(
         `${TURN_SELECT}
-         WHERE t.user_id = ? AND t.status != 'aborted'
+         WHERE t.user_id = ? AND t.status = 'ok' AND t.assistant_message_id IS NOT NULL
+           ${exclude.length ? `AND t.id NOT IN (${exclude.map(() => "?").join(",")})` : ""}
          ORDER BY ABS(julianday(t.local_date) - julianday(?)) ASC, t.local_time ASC
          LIMIT 1`,
       )
-      .get(userId, targetDate) as Record<string, unknown> | undefined;
+      .get(opts.userId ?? "local", ...exclude, targetDate) as Record<string, unknown> | undefined;
     return row ? mapTurnWithContent(row) : null;
   }
 

@@ -14,7 +14,7 @@ export function formatMemoryBlock(
       .map((d: string) => formatLocalDate(d, tz))
       .join(", ");
     let xml = `<memory status="miss" resolved="${escapeAttr(result.resolvedLabel)}">\n`;
-    xml += `No stored conversation for ${dates || "that date"}.\n`;
+    xml += dates ? `No stored conversation for ${dates}.\n` : `No stored conversation matches this topic.\n`;
     if (result.nearest) {
       xml += `  <nearest id="${result.nearest.id}" date="${formatLocalDate(result.nearest.local_date, tz)}">${escapeText(
         truncate(result.nearest.user_question, 200),
@@ -31,7 +31,7 @@ export function formatMemoryBlock(
 
   for (const t of result.turns) {
     const title = t.conversation_title ?? t.topic ?? truncate(t.user_question, 40);
-    xml += `  <turn id="${t.id}" date="${formatLocalDate(t.local_date, tz)}" conversation="${escapeAttr(title)}">\n`;
+    xml += `  <turn id="${t.id}" date="${formatLocalDate(t.local_date, tz)}" conversation="${escapeAttr(title)}"${t.possible ? ` match="possible"` : ""}>\n`;
     xml += `    <user>${escapeText(truncate(t.user_question, 2000))}</user>\n`;
   if (t.assistant_answer) {
       xml += `    <assistant>${escapeText(truncate(t.assistant_answer, 4500))}</assistant>\n`;

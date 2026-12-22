@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import type { DatabaseSync } from "node:sqlite";
+import { clearToolCache, listTools } from "./tools/registry.js";
 import { getConfig } from "./config.js";
 import type { DigestQueue } from "./memory/digest.js";
 import { readPrefs, sanitizePrefs, writePrefs } from "./preferences.js";
@@ -125,13 +126,13 @@ export function bindAttachments(db: DatabaseSync, conversationId: string, ids: s
 export function foldRegeneratedTurn(db: DatabaseSync, oldTurnId: string, conversationId: string, newTurnId: string): void {
   const oldTurn = db.prepare(`SELECT * FROM turns WHERE id = ? AND conversation_id = ?`).get(oldTurnId, conversationId) as Row | undefined;
   const newTurn = db.prepare(`SELECT * FROM turns WHERE id = ?`).get(newTurnId) as Row | undefined;
-  if (!oldTurn || !newTurn || !oldTurn.assistant_message_id || !newTurn.assistant_message_id) return;
+  if (!oldTurn || !newTurn || !newTurn.assistant_message_id || oldTurnId === newTurnId) return;
 
   const oldAsst = db.prepare(`SELECT content FROM messages WHERE id = ?`).get(oldTurn.assistant_message_id) as Row | undefined;
   const oldVersions = db
     .prepare(`SELECT content FROM message_versions WHERE message_id = ? ORDER BY idx`)
     .all(oldTurn.assistant_message_id) as Row[];
-  const history = [...oldVersions.map((v) => String(v.content)), ...(oldAsst ? [String(oldAsst.content)] : [])];
+  const history = [...oldVersions.map((v) => String(v.content)), ...(oldAsst && oldTurn.status !== "error" ? [String(oldAsst.content)] : [])]; // an error notice is not an earlier answer
 
   db.exec("BEGIN");
   try {
@@ -146,7 +147,7 @@ export function foldRegeneratedTurn(db: DatabaseSync, oldTurnId: string, convers
     db.prepare(`DELETE FROM traces WHERE turn_id = ?`).run(oldTurnId);
     db.prepare(`DELETE FROM feedback WHERE turn_id = ?`).run(oldTurnId);
     db.prepare(`DELETE FROM turns WHERE id = ?`).run(oldTurnId);
-    db.prepare(`DELETE FROM messages WHERE id IN (?, ?)`).run(oldTurn.user_message_id, oldTurn.assistant_message_id);
+    db.prepare(`DELETE FROM messages WHERE id IN (?, ?)`).run(oldTurn.user_message_id, oldTurn.assistant_message_id ?? "");
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");
@@ -154,21 +155,21 @@ export function foldRegeneratedTurn(db: DatabaseSync, oldTurnId: string, convers
   }
 }
 
-/** A regeneration was aborted or failed: drop the half-made turn so the chat has no duplicate question. */
-export function discardFailedRegeneration(db: DatabaseSync, conversationId: string, oldTurnId: string): void {
-  const old = db.prepare(`SELECT created_at FROM turns WHERE id = ? AND conversation_id = ?`).get(oldTurnId, conversationId) as Row | undefined;
-  if (!old) return;
-  const extra = db
-    .prepare(`SELECT * FROM turns WHERE conversation_id = ? AND id != ? AND created_at >= ? ORDER BY created_at`)
-    .all(conversationId, oldTurnId, old.created_at) as Row[];
+/**
+ * A regeneration was aborted or failed: drop the half-made turn so the chat has no duplicate question. Only that turn:
+ * anything else written after the original answer (later turns, a second tab) is the user's and stays.
+ */
+export function discardFailedRegeneration(db: DatabaseSync, conversationId: string, oldTurnId: string, newTurnId: string): void {
+  if (newTurnId === oldTurnId) return;
+  const old = db.prepare(`SELECT 1 FROM turns WHERE id = ? AND conversation_id = ?`).get(oldTurnId, conversationId);
+  const t = db.prepare(`SELECT * FROM turns WHERE id = ? AND conversation_id = ?`).get(newTurnId, conversationId) as Row | undefined;
+  if (!old || !t) return; // nothing to fall back to: keep the failed turn, it is the only record of the question
   db.exec("BEGIN");
   try {
-    for (const t of extra) {
-      db.prepare(`DELETE FROM traces WHERE turn_id = ?`).run(t.id);
-      db.prepare(`DELETE FROM feedback WHERE turn_id = ?`).run(t.id);
-      db.prepare(`DELETE FROM turns WHERE id = ?`).run(t.id);
-      db.prepare(`DELETE FROM messages WHERE id IN (?, ?)`).run(t.user_message_id, t.assistant_message_id ?? "");
-    }
+    db.prepare(`DELETE FROM traces WHERE turn_id = ?`).run(t.id);
+    db.prepare(`DELETE FROM feedback WHERE turn_id = ?`).run(t.id);
+    db.prepare(`DELETE FROM turns WHERE id = ?`).run(t.id);
+    db.prepare(`DELETE FROM messages WHERE id IN (?, ?)`).run(t.user_message_id, t.assistant_message_id ?? "");
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");
@@ -303,7 +304,8 @@ export function registerRoutes(app: Hono, db: DatabaseSync, deps: { digest?: Dig
   app.patch("/api/conversations/:id", async (c) => {
     const id = c.req.param("id");
     if (!db.prepare(`SELECT 1 FROM conversations WHERE id = ?`).get(id)) return c.json({ error: "not found" }, 404);
-    const body = (await c.req.json()) as { title?: string; pinned?: boolean; projectId?: string | null };
+    const body = (await c.req.json().catch(() => ({}))) as { title?: string; pinned?: boolean; projectId?: string | null };
+    if (body.projectId !== undefined && body.projectId !== null && typeof body.projectId !== "string") return c.json({ error: "projectId must be text or null" }, 400);
     if (typeof body.title === "string") {
       const t = body.title.trim().slice(0, 120);
       if (!t) return c.json({ error: "title required" }, 400);
@@ -495,6 +497,7 @@ export function registerRoutes(app: Hono, db: DatabaseSync, deps: { digest?: Dig
   app.patch("/api/attachments/:id", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { projectId?: string | null };
     if (!("projectId" in body)) return c.json({ error: "projectId required" }, 400);
+    if (body.projectId !== null && typeof body.projectId !== "string") return c.json({ error: "projectId must be text or null" }, 400);
     if (body.projectId && !db.prepare(`SELECT 1 FROM projects WHERE id = ?`).get(body.projectId)) return c.json({ error: "folder not found" }, 404);
     const res = db.prepare(`UPDATE attachments SET project_id = ? WHERE id = ?`).run(body.projectId ?? null, c.req.param("id"));
     if (!res.changes) return c.json({ error: "not found" }, 404);
@@ -577,37 +580,38 @@ export function registerRoutes(app: Hono, db: DatabaseSync, deps: { digest?: Dig
 
   // ── Approvals & feedback ───────────────────────────────────────────────────
   app.post("/api/approve", async (c) => {
-    const body = (await c.req.json()) as { id?: string; approved?: boolean };
+    const body = (await c.req.json().catch(() => ({}))) as { id?: string; approved?: boolean };
     const fn = body.id ? pendingApprovals.get(body.id) : undefined;
     if (!fn) return c.json({ error: "no pending approval (it may have timed out)" }, 404);
-    fn(Boolean(body.approved));
+    fn(body.approved === true); // anything but an explicit yes is a no
     return c.json({ ok: true });
   });
 
   app.post("/api/feedback", async (c) => {
-    const body = (await c.req.json()) as { turnId?: string; kind?: "up" | "down" | null; reason?: string };
-    if (!body.turnId || !db.prepare(`SELECT 1 FROM turns WHERE id = ?`).get(body.turnId)) return c.json({ error: "turn not found" }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as { turnId?: string; kind?: "up" | "down" | null; reason?: string };
+    if (body.kind && body.kind !== "up" && body.kind !== "down") return c.json({ error: "kind must be up, down or null" }, 400);
+    if (typeof body.turnId !== "string" || !db.prepare(`SELECT 1 FROM turns WHERE id = ?`).get(body.turnId)) return c.json({ error: "turn not found" }, 404);
     if (!body.kind) {
       db.prepare(`DELETE FROM feedback WHERE turn_id = ?`).run(body.turnId);
     } else {
       db.prepare(
         `INSERT INTO feedback (turn_id, kind, reason, created_at) VALUES (?,?,?,?)
          ON CONFLICT(turn_id) DO UPDATE SET kind = excluded.kind, reason = COALESCE(excluded.reason, feedback.reason)`,
-      ).run(body.turnId, body.kind, body.reason?.slice(0, 300) ?? null, now());
+      ).run(body.turnId, body.kind, typeof body.reason === "string" ? body.reason.slice(0, 300) : null, now());
     }
     return c.json({ ok: true });
   });
 
   // ── Follow-up suggestions (called by the client after an answer finishes) ─────────
   app.post("/api/suggest", async (c) => {
-    const body = (await c.req.json()) as { turnId?: string };
+    const body = (await c.req.json().catch(() => ({}))) as { turnId?: string };
     const t = db
       .prepare(
         `SELECT um.content AS q, am.content AS a FROM turns t
          JOIN messages um ON um.id = t.user_message_id
          LEFT JOIN messages am ON am.id = t.assistant_message_id WHERE t.id = ?`,
       )
-      .get(body.turnId ?? "") as Row | undefined;
+      .get(typeof body.turnId === "string" ? body.turnId : "") as Row | undefined;
     if (!t?.a) return c.json({ items: [] });
     try {
       const llm = await createLlm();
@@ -718,6 +722,15 @@ Answer: ${String(t.a).slice(0, 1200)}`,
   });
 
   // ── Preferences, export and data deletion (Settings view) ───────────────────
+  /** Tools the user can switch off one by one (web search and memory have their own switches). */
+  app.get("/api/tools", (c) =>
+    c.json({
+      tools: listTools()
+        .filter((t) => !["web_search", "memory_search", "lookup_claims"].includes(t.name))
+        .map((t) => ({ name: t.name, title: t.title ?? t.actionLabel ?? t.name, category: t.category ?? "utility", description: t.about ?? t.hint ?? "", network: t.approval === "network" })),
+    }),
+  );
+
   app.get("/api/preferences", (c) => c.json(readPrefs(db)));
 
   app.put("/api/preferences", async (c) => {
@@ -742,12 +755,15 @@ Answer: ${String(t.a).slice(0, 1200)}`,
       byConv.set(k, [...(byConv.get(k) ?? []), { id: m.id, role: m.role, content: m.content, created_at: m.created_at }]);
     }
     const claims = db.prepare(`SELECT turn_id, subject, attribute, value, as_of, source_url FROM claims`).all() as Row[];
+    const savedMemories = db.prepare(`SELECT id, text, created_at, updated_at FROM saved_memories WHERE deleted_at IS NULL ORDER BY created_at`).all() as Row[];
     c.header("Content-Disposition", `attachment; filename="minimi-export.json"`);
     return c.json({
       exportedAt: getClock().now().toISOString(),
       preferences: readPrefs(db),
       conversations: convs.map((v) => ({ ...v, messages: byConv.get(String(v.id)) ?? [] })),
       claims,
+      savedMemories,
+      tasks: db.prepare(`SELECT id, title, notes, due, status, created_at, completed_at FROM tasks ORDER BY created_at`).all(),
     });
   });
 
@@ -757,10 +773,11 @@ Answer: ${String(t.a).slice(0, 1200)}`,
     if (body.confirm !== "DELETE") return c.json({ error: "Confirmation missing." }, 400);
     db.exec("BEGIN");
     try {
-      for (const t of ["feedback", "traces", "claims", "sources", "message_versions", "attachments", "turns", "messages", "conversation_meta", "conversations", "search_cache", "saved_memories", "memory_events", "news_items", "startup_fundings", "feed_status", "discover_state"]) {
+      for (const t of ["feedback", "traces", "claims", "sources", "message_versions", "attachments", "turns", "messages", "conversation_meta", "conversation_summaries", "conversations", "search_cache", "saved_memories", "memory_events", "tasks", "news_items", "startup_fundings", "funding_verdicts", "feed_status", "discover_state"]) {
         db.exec(`DELETE FROM ${t}`);
       }
       db.exec("COMMIT");
+      clearToolCache(); // what was looked up is a trace of what was asked
     } catch (e) {
       db.exec("ROLLBACK");
       return c.json({ error: e instanceof Error ? e.message : "Delete failed." }, 500);

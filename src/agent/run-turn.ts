@@ -9,11 +9,13 @@ import { DigestQueue } from "../memory/digest.js";
 import type { ApprovalMode } from "./permissions.js";
 import {
   type RecallResult,
+  type RecallScope,
   recalledTurnIds,
   renderMemoryBlock,
   retrieve,
 } from "../memory/retrieve.js";
-import { formatDisplayDate, resolveTimeRefs } from "../memory/temporal.js";
+import { formatDisplayDate, ends, resolveTimeRefs, stripDateExpressions } from "../memory/temporal.js";
+import { topicTerms } from "../memory/relevance.js";
 import {
   MemoryStore,
   appendMessage,
@@ -27,12 +29,16 @@ import {
 } from "../memory/store.js";
 import { createTraceWriter } from "../trace.js";
 import { newId } from "../util/ids.js";
-import { buildContext } from "./context.js";
+import { buildContext, droppedHistory } from "./context.js";
+import { relatedWords } from "../memory/expand.js";
+import { renderSummaryBlock, updateSummary } from "../memory/summary.js";
 import { renderSavedMemoryBlock } from "../memory/saved.js";
 import { runMemorySearch } from "../tools/memory-search.js";
 import { revokeTurnAttachments } from "../files/doc.js";
 import { renderRecentToolResults, saveToolResults } from "./tool-history.js";
-import { composeUserContext, readPrefs } from "../preferences.js";
+import { composeUserContext, isValidTimeZone, readPrefs } from "../preferences.js";
+import { userFacingError } from "../llm/user-error.js";
+import { redactSecrets } from "../util/redact.js";
 import {
   citedNumbers,
   collectSources,
@@ -40,119 +46,13 @@ import {
   stripInvalidCitations,
 } from "./citations.js";
 import type { SearchProvider } from "../search/types.js";
+import { needsFreshData, planRequest, searchQueryFrom } from "./intent.js";
 import { runAgentLoop, type LoopCallbacks, type TruncationEvent } from "./loop.js";
 import type { TokenUsage } from "../llm/types.js";
+import { estimateCostUsd } from "../llm/pricing.js";
 
-/**
- * Forced first-step web search: only for requests that are clearly about things that change (news, prices,
- * releases, scores, weather, office holders...). Everything else - arithmetic, units, dates and time zones
- * (the system prompt carries today's date; `calculate` does the maths), questions about attached files,
- * recall of earlier chats, save/forget requests, pure writing/coding/explaining tasks, greetings, pasted
- * content - is never forced. The model can still call web_search itself whenever it decides to.
- *
- * Detectors are conservative pure functions (regex, no network, no model) and are exported for testing.
- */
-const FRESH_CUE =
-  /\b(latest|newest|current(ly)?|today'?s?|tonight|tomorrow|yesterday|right now|as of|this (week|month|year|weekend|season)|news|breaking|headlines?|prices?|pricing|stocks?|share price|market cap|exchange rate|scores?|standings|weather|forecast|release[sd]?|releasing|launch(es|ed|ing)?|upcoming|schedule[sd]?|trailer|announce[sd]?|rumou?rs?|who (won|wins|is the (current|new|ceo|cto|cfo|president|prime minister|chancellor|governor|mayor|coach|champion))|ceo|net worth|population|20(2[4-9]|3\d))\b/i;
-/** Cue words in scripts/languages where \b does not work. */
-const FRESH_CUE_INTL =
-  /(今天|今日|最新|新闻|新聞|天气|天氣|股价|आज|मौसम|समाचार|खबर|\bhoy\b|noticias|aujourd'?hui|actualités|météo|\bheute\b|nachrichten|wetter|\bclima\b)/i;
-const CURRENCY_WORDS =
-  /\b(usd|eur|inr|gbp|jpy|cad|aud|chf|cny|dollars?|euros?|rupees?|yen|btc|bitcoin|eth|ethereum)\b|[$€£₹¥]/i;
-/** Weather questions are answered by the get_weather tool. */
-const WEATHER_QUESTION = /\b(weather|umbrella)\b|\bwill it (rain|snow)\b|\bhow (hot|cold|warm) is it\b/i;
-/** Currency conversion is live data, unlike unit conversion (answered by the convert_currency tool). */
-const CURRENCY_CONVERSION =
-  /\b(convert|exchange|rate|worth)\b.*(\b(usd|eur|inr|gbp|jpy|cad|aud|chf|cny|dollars?|euros?|rupees?|yen|btc|bitcoin|eth|ethereum)\b|[$€£₹¥])|\b(usd|eur|inr|gbp|jpy)\s+(to|in)\s+(usd|eur|inr|gbp|jpy)\b/i;
-
-const GREETING_RE =
-  /^(hi+|hello+|hey+( there)?|yo|sup|thanks?( you| a lot| so much)?|thank you( so much)?|ok(ay)?|cool|nice|great|bye|good (morning|evening|night|afternoon)|gm|gn|hola|namaste|namaskar|salut|bonjour|ciao|hallo|danke( sch[oö]n)?|gracias|merci|obrigado|你好|您好|谢谢|こんにちは|ありがとう|안녕(하세요)?|привет)[ !.?,~]*$/iu;
-
-const TASK_RE =
-  /^(please |pls )?(can you |could you |would you |kindly )?(help me (to )?)?(explain|write|rewrite|translate|summari[sz]e|fix|debug|refactor|generate|solve|draft|compose|define|implement|code|create|make|proofread|edit|improve|paraphrase|rephrase|brainstorm|outline|optimi[sz]e|review|format|describe|teach)\b/i;
-
-const UNIT =
-  "(?:km|kilomet(?:er|re)s?|m|met(?:er|re)s?|cm|mm|mi|miles?|ft|feet|foot|in|inch(?:es)?|yd|yards?|kg|g|grams?|lbs?|pounds?|oz|ounces?|l|lit(?:er|re)s?|ml|gal|gallons?|°?c|°?f|celsius|fahrenheit|kelvin|mph|kph|km/h|hours?|minutes?|mins?|seconds?|secs?|days?|weeks?|months?|years?|bytes?|kb|mb|gb|tb)";
-const UNIT_CONVERSION = new RegExp(`\\b\\d+(?:[.,]\\d+)?\\s*${UNIT}\\b\\s+(?:to|in|into|=)\\s+(?:\\d+\\s*)?${UNIT}\\b`, "i");
-const PURE_EXPRESSION = /^[\s\d+\-*/^%().,x×÷=?]+$/;
-
-export function isGreeting(message: string): boolean {
-  return GREETING_RE.test(message.trim());
-}
-
-/** Arithmetic, percentages, unit conversion ("12 * 7", "15% of 80", "5 km to miles"). Currency is NOT included. */
-export function isCalculation(message: string): boolean {
-  const m = message.trim();
-  if (!/\d/.test(m) || CURRENCY_WORDS.test(m)) return false;
-  if (PURE_EXPRESSION.test(m)) return /[+\-*/^%×÷]|\dx\d/i.test(m);
-  if (/\d+(?:[.,]\d+)?\s*%\s*(?:of|de)\b/i.test(m)) return true;
-  if (/\b(calculate|compute|evaluate|solve|calcul\w*|berechn\w*|hesapla\w*)\b|计算|算一下/i.test(m)) return true;
-  if (/\b(plus|minus|times|divided by|multiplied by|squared|cubed|sqrt|square root|cube root|factorial|modulo)\b/i.test(m)) return true;
-  return UNIT_CONVERSION.test(m);
-}
-
-/** "What day/time/date is it", time zones, "how many days until ...": answered from the clock, not the web. */
-export function isDateTimeQuestion(message: string): boolean {
-  const m = message.trim();
-  return (
-    /\bwhat (day|time|date|year|month)\b.*\b(is it|today|now)\b/i.test(m) ||
-    /\bwhat(?:'?s| is) (?:the |today'?s )?(?:current )?(?:date|day|time)\b/i.test(m) ||
-    /\btime ?zones?\b/i.test(m) ||
-    /\bdays? (until|till|since|between)\b|\bhow many (days|weeks|months|hours|minutes) (until|till|since|between|from|are (in|left))\b/i.test(m)
-  );
-}
-
-/** The message points at something the user attached ("this file", "the pdf", "report.docx"). */
-export function referencesAttachment(message: string): boolean {
-  return (
-    /\b(this|the|that|my|attached|uploaded|enclosed|these|those)\s+(\w+\s+)?(files?|pdfs?|documents?|docx?|images?|pictures?|photos?|screenshots?|spreadsheets?|sheets?|csv|excel|slides?|decks?|resume|cv|attachments?|uploads?|zip)\b/i.test(message) ||
-    /\battach(ed|ments?)\b|\buploaded\b/i.test(message) ||
-    /\b[\w-]+\.(pdf|docx?|xlsx?|csv|pptx?|png|jpe?g|gif|txt|md|json)\b/i.test(message)
-  );
-}
-
-/** Asks about the earlier conversation or about the user themselves: answered from chat memory. */
-export function isMemoryRequest(message: string): boolean {
-  return /\b(do you remember|remember (when|what|me)|what did (i|we)|did (i|we) (talk|tell|say|ask|discuss)|(we|i) (talked|discussed|spoke|said|told|asked)|you (said|told|mentioned|suggested)|earlier|previously|last time|our (last |previous )?(chat|conversation|discussion)|my (saved )?memor(y|ies)|what do you know about me|what(?:'?s| is| are) my|who am i|as (we|i) discussed)\b/i.test(message);
-}
-
-/** Asks to remember or forget something: handled by the memory tools, not the web. */
-export function isSaveOrForget(message: string): boolean {
-  return /\b(remember (that|this|my|i|me|to)|please remember|keep in mind|save (this|that|it|my)\b|add (this|that|it) to (my )?memory|note (that|this)( down)?|don'?t forget|forget (that|this|about|my|what|everything)|delete (that|this|my) (memory|note)|stop remembering|from now on|going forward|always (answer|reply|respond|call me|use))\b/i.test(message);
-}
-
-/** "2026-11-24 + 90 days", "30 days after 1 March 2026": a year in the text is an operand, not a freshness cue. */
-const DATE_ARITHMETIC =
-  /\d{4}-\d{2}-\d{2}\s*[+-]\s*\d+\s*(?:day|week|month|year)s?\b|\b\d+\s*(?:day|week|month|year)s?\s+(?:after|before|from)\b[^?]*\b\d{4}\b|\b(?:days|weeks|months|years)\s+(?:between|from|until|since)\b[^?]*\b\d{4}\b/i;
-
-/** Pasted content (long text, code fences) is material to work on, not a question about the world. */
-const PASTED_CHARS = 600;
-
-export function needsFreshData(message: string, hasAttachments: boolean, hasMemory: boolean): boolean {
-  const m = message.trim();
-  if (hasAttachments || hasMemory || m.length < 3) return false;
-  if (m.length > PASTED_CHARS || m.includes("```")) return false;
-  if (isGreeting(m) || referencesAttachment(m)) return false;
-  if (isMemoryRequest(m) || isSaveOrForget(m)) return false;
-  if (TASK_RE.test(m)) return false;
-  // Currency conversion and weather have dedicated tools (convert_currency, get_weather): don't force a web search.
-  if (CURRENCY_CONVERSION.test(m) || WEATHER_QUESTION.test(m)) return false;
-  if (isCalculation(m) || isDateTimeQuestion(m) || DATE_ARITHMETIC.test(m)) return false;
-  return FRESH_CUE.test(m) || FRESH_CUE_INTL.test(m);
-}
-
-/** A usable search query from a chatty question: drop repeated punctuation, cap the length. */
-export function searchQueryFrom(message: string): string {
-  const q = message.replace(/[?!.]{2,}/g, " ").replace(/[?!]+$/g, "").replace(/\s+/g, " ").trim();
-  return q.split(" ").slice(0, 14).join(" ");
-}
-
-/** A question about the user themselves: answer from what they told us earlier, never from thin air. */
-const PERSONAL_QUESTION =
-  /\bmy\s+(favou?rite|fav|name|birthday|age|email|phone|address|job|city|hobb|colou?r|food|pet|wife|husband|friend|dog|cat)|\bwho am i\b|what(?:'s| is| are)\s+my\b|do you (?:know|remember)\s+(?:my|me|what i)/i;
-
-const RECALL_CUE =
-  /\b(asked|told|said|discussed|shortlisted|earlier|previously|your answer|again)\b/i;
+// Request understanding lives in intent.ts; re-exported for existing importers.
+export { isCalculation, isDateTimeQuestion, isGreeting, isMemoryRequest, isSaveOrForget, needsFreshData, referencesAttachment, searchQueryFrom } from "./intent.js";
 
 let digestQueue: DigestQueue | null = null;
 
@@ -171,6 +71,8 @@ export type MemoryEventPayload = {
 export type TurnEventHandlers = LoopCallbacks & {
   /** Fired as soon as the conversation exists (before any model work), so clients can lock onto its id. */
   onConversation?: (id: string) => void;
+  /** Fired once the turn's row exists, so a caller can refer to it even when the turn later fails. */
+  onTurn?: (turnId: string) => void;
   onMemory?: (payload: MemoryEventPayload) => void;
   onSources?: (sources: ReturnType<typeof sourcesToPayload>) => void;
   onDone?: (payload: {
@@ -202,6 +104,10 @@ export interface RunTurnInput {
   approvalMode?: ApprovalMode;
   /** Pre-rendered <saved_memories> block (facts the user asked to keep); injected into the new user message. */
   savedMemoryXml?: string;
+  /** Turn being regenerated: the same question, about to be replaced, so it must not be recalled as a memory. */
+  replacesTurnId?: string;
+  /** Force a first web search on time-sensitive questions. Default: on for real providers, off for an injected `llm`. */
+  enforceFreshSearch?: boolean;
 }
 
 export interface RunTurnResult {
@@ -237,20 +143,21 @@ function memoryStatusText(recall: RecallResult, tz: string): string | undefined 
     const d = recall.resolvedDates[0];
     return d
       ? `No saved conversation for ${formatDisplayDate(d, tz)}`
-      : "No saved conversation for that date";
+      : "No saved conversation about that";
   }
   if (recall.kind === "hit") {
     const display = formatDisplayDate(recall.turns[0]!.localDate, tz);
     if (recall.dateAdjusted) {
       return `Nothing on that day — found it on ${display}`;
     }
+    if (recall.turns[0]!.possible) return `Possibly related: a conversation from ${display}`;
     return `Found your conversation from ${display}`;
   }
   return undefined;
 }
 
 function memoryPayload(recall: RecallResult | null, tz: string) {
-  if (!recall) return { status: "none" as const };
+  if (!recall || recall.kind === "none") return { status: "none" as const };
   const text = memoryStatusText(recall, tz);
   if (recall.kind === "miss") {
     return {
@@ -270,6 +177,13 @@ function memoryPayload(recall: RecallResult | null, tz: string) {
   };
 }
 
+const round2 = (n: number | undefined): number | undefined => (n === undefined ? undefined : Math.round(n * 100) / 100);
+
+function projectOf(db: DatabaseSync, conversationId: string): string | null {
+  const row = db.prepare(`SELECT project_id FROM conversation_meta WHERE conversation_id = ?`).get(conversationId) as { project_id: string | null } | undefined;
+  return row?.project_id ?? null;
+}
+
 /** Saved memories are context, never a reason to fail a turn. */
 function safeSavedMemory(db: DatabaseSync, query: string): string | undefined {
   try {
@@ -279,6 +193,29 @@ function safeSavedMemory(db: DatabaseSync, query: string): string | undefined {
   }
 }
 
+const STOPPED_TEXT = "Stopped before an answer was written.";
+
+/**
+ * Stored messages the model must not see as conversation: error notices and "stopped" placeholders shown in an assistant
+ * bubble (it did not say them), and the question/answer being regenerated (it would copy its old answer).
+ */
+function messagesNotForModel(db: DatabaseSync, conversationId: string, replacesTurnId?: string): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.status, t.user_message_id AS u, t.assistant_message_id AS a, m.content
+       FROM turns t LEFT JOIN messages m ON m.id = t.assistant_message_id
+       WHERE t.conversation_id = ? AND (t.status != 'ok' OR t.id = ?)`,
+    )
+    .all(conversationId, replacesTurnId ?? "") as { id: string; status: string; u: string; a: string | null; content: string | null }[];
+  const out = new Set<string>();
+  for (const r of rows) {
+    if (r.id === replacesTurnId) out.add(r.u);
+    const placeholder = r.status === "aborted" && (r.content === STOPPED_TEXT || r.content === "The turn was cancelled");
+    if (r.a && (r.id === replacesTurnId || r.status === "error" || placeholder)) out.add(r.a);
+  }
+  return out;
+}
+
 export async function runTurn(
   input: RunTurnInput,
   handlers: TurnEventHandlers = {},
@@ -286,7 +223,8 @@ export async function runTurn(
   const cfg = getConfig();
   const db = input.db ?? getDb();
   const clock = input.clock ?? getClock();
-  const tz = input.tz || cfg.DEFAULT_TZ;
+  // From the client: a zone luxon can't read would turn every date of this turn into null.
+  const tz = input.tz && isValidTimeZone(input.tz) ? input.tz : cfg.DEFAULT_TZ;
   const turnStart = clock.now().getTime();
   let firstStatusMs: number | null = null;
   let firstTokenMs: number | null = null;
@@ -335,6 +273,8 @@ export async function runTurn(
     tz,
   });
 
+  handlers.onTurn?.(turn.id);
+
   const trace = createTraceWriter(db, turn.id, clock, turnStart);
 
   const tTemporal0 = clock.now().getTime();
@@ -343,28 +283,70 @@ export async function runTurn(
     refs: timeRefs.length,
   });
 
-  const shouldRecall =
-    readPrefs(db).memoryRecall && (timeRefs.length > 0 || RECALL_CUE.test(input.message));
-  const tRecall0 = clock.now().getTime();
-  const recall: RecallResult | null = shouldRecall
-    ? retrieve(db, input.message, timeRefs, tz, conversationId)
-    : null;
-  const recalledIds = recall ? recalledTurnIds(recall) : [];
-  trace.record("retrieve", clock.now().getTime() - tRecall0, {
-    kind: recall?.kind ?? "skipped",
-    ids: recalledIds,
+  const prefs = readPrefs(db);
+  const hidden = messagesNotForModel(db, conversationId, input.replacesTurnId);
+  const history = getConversationMessages(db, conversationId).filter((m) => m.id !== userMsg.id && !hidden.has(m.id));
+  const plan = planRequest(input.message, { hasAttachments: !!input.contextMessage, hasHistory: history.length > 0 });
+  trace.record("intent", 0, {
+    intent: plan.intent,
+    recall: plan.recall.mode,
+    reason: plan.recall.reason,
+    confidence: plan.recall.confidence,
+    freshSearch: plan.freshSearch,
+    complexity: plan.complexity,
+    ...(plan.parts.length ? { parts: plan.parts.length } : {}),
   });
 
-  let memoryXml = recall ? renderMemoryBlock(recall, tz, db) ?? undefined : undefined;
-  if (!memoryXml && readPrefs(db).memoryRecall && PERSONAL_QUESTION.test(input.message)) {
-    // No date or "you said" cue, but this is about the user: look through what they told us in earlier chats.
-    try {
-      const found = runMemorySearch(new MemoryStore(db), { query: input.message, limit: 4 }, { excludeTurnId: turn.id, statementsOnly: true });
-      if (found.count > 0) memoryXml = found.xml;
-    } catch {
-      /* recall is best-effort */
+  // Neither the turn being answered nor the one it replaces is a memory.
+  const excludeTurnIds = [turn.id, ...(input.replacesTurnId ? [input.replacesTurnId] : [])];
+  const recallMode = prefs.memoryRecall ? plan.recall.mode : "none";
+  const tRecall0 = clock.now().getTime();
+  let recall: RecallResult | null = null;
+  let memoryXml: string | undefined;
+  let recallError: string | undefined;
+  let personalIds: string[] = [];
+  let related: string[] = [];
+  try {
+    if (recallMode === "history" || recallMode === "maybe") {
+      const scope: RecallScope = {
+        excludeTurnIds,
+        projectId: projectOf(db, conversationId),
+        now: clock.now(),
+        // Ambiguous wording: only a clear match is worth showing, and finding nothing is not worth mentioning.
+        ...(recallMode === "maybe" ? { minConfidence: 0.6 } : { allowPossible: true }),
+      };
+      recall = retrieve(db, input.message, timeRefs, tz, scope);
+      if (recall.kind === "miss" && recallMode === "history" && topicTerms(stripDateExpressions(input.message)).length > 0) {
+        related = await relatedWords(llm, input.message, input.signal);
+        if (related.length) recall = retrieve(db, input.message, timeRefs, tz, { ...scope, related });
+      }
+      if (recallMode === "maybe" && recall.kind !== "hit") recall = null;
+      memoryXml = recall ? renderMemoryBlock(recall, tz, db) ?? undefined : undefined;
+    } else if (recallMode === "personal") {
+      const found = runMemorySearch(new MemoryStore(db), { query: ends(input.message, 480), limit: 4 }, { excludeTurnIds, statementsOnly: true });
+      if (found.error) recallError = found.error;
+      if (found.count > 0) {
+        memoryXml = found.xml;
+        personalIds = found.ids ?? [];
+      }
     }
+  } catch (e) {
+    // Recall is context, never a reason to fail a turn; the trace says it broke.
+    recall = null;
+    memoryXml = undefined;
+    recallError = e instanceof Error ? e.message.slice(0, 200) : "recall failed";
   }
+  const recalledIds = recall ? recalledTurnIds(recall) : personalIds;
+  trace.record("retrieve", clock.now().getTime() - tRecall0, {
+    kind: recall?.kind ?? "skipped",
+    mode: recallMode,
+    ids: recalledIds,
+    ...(related.length ? { related } : {}),
+    ...(recall?.kind === "hit"
+      ? { scores: recall.turns.map((t) => ({ id: t.id, score: round2(t.score), confidence: round2(t.confidence) })) }
+      : {}),
+    ...(recallError ? { error: recallError } : {}),
+  });
 
   handlers.onMemory?.(memoryPayload(recall, tz));
   const status = recall ? memoryStatusText(recall, tz) : undefined;
@@ -373,17 +355,18 @@ export async function runTurn(
     handlers.onStatus?.(status);
   }
 
-  const history = getConversationMessages(db, conversationId).filter(
-    (m) => m.id !== userMsg.id,
-  );
-  const prefs = readPrefs(db);
+  // Settings > Memory off: earlier chats are neither recalled for the model nor readable by it, now or via stored results.
+  const disabledTools = [...(prefs.memoryRecall ? [] : ["memory_search", "lookup_claims"]), ...prefs.disabledTools.split(",").filter(Boolean)];
   // Compact results of tools run in earlier turns of this chat, so follow-ups can reuse them (not citable).
   let previousToolResultsXml: string | undefined;
   try {
-    previousToolResultsXml = renderRecentToolResults(db, conversationId);
+    previousToolResultsXml = renderRecentToolResults(db, conversationId, { excludeTools: disabledTools, excludeTurnId: input.replacesTurnId });
   } catch {
     previousToolResultsXml = undefined; // an unreadable history must never block the turn
   }
+  const dropped = droppedHistory(history);
+  // An opening greeting does not need the main model. (Inside a chat, "ok" can approve real work.)
+  const model = input.model ?? (plan.complexity === "trivial" ? cfg.MODEL_FAST : cfg.MODEL_MAIN);
   const { system, messages } = buildContext({
     clock,
     tz,
@@ -392,10 +375,13 @@ export async function runTurn(
     memoryXml: memoryXml ?? undefined,
     savedMemoryXml: input.savedMemoryXml ?? safeSavedMemory(db, input.message),
     previousToolResultsXml,
+    summaryXml: renderSummaryBlock(db, conversationId, dropped),
+    disabledTools: [...disabledTools, ...(prefs.webSearch ? [] : ["web_search"])],
     customInstructions: composeUserContext(prefs) || undefined,
   });
 
   let loopResult: Awaited<ReturnType<typeof runAgentLoop>>;
+  let streamed = ""; // what the user has seen of the answer so far
   try {
     const tLoop0 = clock.now().getTime();
     let searchBatch = 0;
@@ -408,7 +394,12 @@ export async function runTurn(
       },
       onToken: (text) => {
         if (firstTokenMs === null) firstTokenMs = clock.now().getTime() - turnStart;
+        streamed += text;
         handlers.onToken?.(text);
+      },
+      onAnswerReset: () => {
+        streamed = "";
+        handlers.onAnswerReset?.();
       },
       onSearchBatch: (batch) => {
         handlers.onSearchBatch?.(batch);
@@ -431,6 +422,7 @@ export async function runTurn(
           label: t.label,
           step: t.step,
           ...(t.error ? { error: t.error } : {}),
+          ...(t.errorKind ? { errorKind: t.errorKind } : {}),
           ...(t.duplicate ? { duplicate: true } : {}),
           ...(t.declined ? { declined: true } : {}),
         });
@@ -450,14 +442,17 @@ export async function runTurn(
       signal: input.signal,
       callbacks: metricHandlers,
       searchProvider: input.searchProvider,
-      model: input.model,
+      model,
       db,
       store: new MemoryStore(db),
       turnId: turn.id,
       conversationId,
+      tz,
       disableWebSearch: !prefs.webSearch,
+      disabledTools,
+      excludeTurnIds,
       approvalMode: input.approvalMode,
-      forceSearch: prefs.webSearch && cfg.FORCE_SEARCH !== "0" && !input.llm && needsFreshData(input.message, !!input.contextMessage, recall?.kind === "hit")
+      forceSearch: prefs.webSearch && cfg.FORCE_SEARCH !== "0" && (input.enforceFreshSearch ?? !input.llm) && needsFreshData(input.message, !!input.contextMessage, recall?.kind === "hit" && recallMode === "history")
         ? async () => {
             const raw = searchQueryFrom(input.message);
             if (history.length === 0) return raw;
@@ -468,7 +463,7 @@ export async function runTurn(
                 .map((m) => `${m.role}: ${m.content.slice(0, 300)}`)
                 .join("\n");
               const r = await llm.json<{ query?: string }>({
-                model: input.model ?? cfg.MODEL_MAIN,
+                model: cfg.MODEL_FAST,
                 system: 'You turn a chat follow-up into one standalone web search query. Reply with JSON only like {"query": "..."}. 3-12 words, no pronouns, include the subject from the conversation.',
                 user: `Conversation:\n${recent}\n\nLast user message: ${input.message}`,
                 signal: input.signal,
@@ -486,6 +481,10 @@ export async function runTurn(
       searches: loopResult.searches,
       toolCalls: loopResult.toolCalls.length,
       budget: loopResult.budget ?? null,
+      model,
+      llmCalls: loopResult.llmCalls,
+      cachedInputTokens: loopResult.usage?.cachedInputTokens ?? null,
+      costUsd: estimateCostUsd(model, loopResult.usage),
       inputTokens: loopResult.usage?.inputTokens ?? null,
       outputTokens: loopResult.usage?.outputTokens ?? null,
       ...(loopResult.stepUsage.length ? { usage: loopResult.stepUsage } : {}),
@@ -497,8 +496,14 @@ export async function runTurn(
       /* persisting tool results is an optimisation; the answer matters more */
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Agent loop failed";
-    handlers.onError?.(msg);
+    const aborted = Boolean(input.signal?.aborted);
+    // A stopped answer keeps the text the user already read. Its sources were never saved, so its [n] go.
+    const partial = aborted ? stripInvalidCitations(streamed, new Set<number>()).trim() : "";
+    const msg = aborted ? partial || STOPPED_TEXT : userFacingError(err);
+    if (!aborted) {
+      trace.record("error", 0, { error: redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 1000), label: msg });
+      handlers.onError?.(msg);
+    }
     const errAsst = appendMessage(
       db,
       conversationId,
@@ -510,7 +515,7 @@ export async function runTurn(
       db,
       turn.id,
       errAsst.id,
-      input.signal?.aborted ? "aborted" : "error",
+      aborted ? "aborted" : "error",
     );
     trace.flush();
     throw err;
@@ -556,6 +561,8 @@ export async function runTurn(
   trace.flush();
 
   getDigestQueue(db).enqueue(turn.id, turn.local_date);
+  // Off the request path; a failure only means the next turn tries again.
+  if (dropped.length) void updateSummary(db, llm, conversationId, dropped).catch(() => {});
 
   return {
     turnId: turn.id,
