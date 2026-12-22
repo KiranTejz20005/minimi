@@ -114,11 +114,15 @@ export type Preferences = {
   useInstructions: boolean;
   webSearch: boolean;
   memoryRecall: boolean;
+  /** Comma-separated tool names the assistant may not use. */
+  disabledTools: string;
   notifyApprovals: Delivery;
   notifyFinished: Delivery;
   notifyFailed: Delivery;
   notifySound: boolean;
 };
+
+export type ToolInfo = { name: string; title: string; category: string; description: string; network: boolean };
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
@@ -263,6 +267,8 @@ export const api = {
   integrations: () => req<Integrations>("GET", "/api/integrations"),
   setTavilyKey: (key: string) => req<Integrations>("PUT", "/api/integrations/tavily", { key }),
 
+  /** Tools that can be switched off one by one. */
+  tools: () => req<{ tools: ToolInfo[] }>("GET", "/api/tools"),
   preferences: () => req<Preferences>("GET", "/api/preferences"),
   setPreferences: (patch: Partial<Preferences>) => req<Preferences>("PUT", "/api/preferences", patch),
   /** Downloads every chat and saved claim as one JSON file. */
@@ -351,6 +357,8 @@ export type StreamHandlers = {
   onToolStart?: (p: { tools: { id: string; tool: string; label: string }[] }) => void;
   onToolDone?: (p: { id: string; tool: string; label: string; ms: number; error?: string; duplicate?: boolean }) => void;
   onToken?: (text: string) => void;
+  /** The text streamed so far was the lead-in to a tool call, not the answer. */
+  onAnswerReset?: () => void;
   /** Keys are citation numbers. */
   onSources?: (s: Record<string, { url: string; title: string; publishedAt?: string | null }>) => void;
   onDone?: (p: { turnId: string; conversationId: string; trace?: { searchCount: number } }) => void;
@@ -421,6 +429,7 @@ export async function streamChat(body: ChatRequest, h: StreamHandlers, signal?: 
           case "approval_request": h.onApprovalRequest?.(p); break;
           case "approval_result": h.onApprovalResult?.(p); break;
           case "token": h.onToken?.(String(p.text ?? "")); break;
+          case "answer_reset": h.onAnswerReset?.(); break;
           case "sources": h.onSources?.(p); break;
           case "done": h.onDone?.(p); break;
           case "error": h.onError?.(String(p.message ?? "Error")); break;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { bytesToBase64, classifyFile, validateFile } from "../chat/attach";
+import { bytesToBase64, validateFile } from "../chat/attach";
 import { api, type AttachmentRef, type FileRow, type Project } from "../api";
 import { FOLDER_COLORS, FOLDER_COLOR_ORDER, FolderIcon, IconChat, IconDownload, IconFile, IconFolder, IconGrid, IconList, IconPlus, IconSearch, IconTrash, IconUpload } from "../shell/icons";
 import { useToast } from "../shell/toast";
@@ -129,13 +129,9 @@ export function FilesView({
       try {
         const invalid = validateFile(f);
         if (invalid) throw new Error(invalid);
-        if (classifyFile(f.name, f.type) === "text") {
-          const content = await f.text();
-          await api.uploadFile({ name: f.name, mime: f.type || undefined, content, projectId: openId ?? undefined });
-        } else {
-          const contentBase64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()));
-          await api.uploadBinary({ name: f.name, mime: f.type || undefined, contentBase64, projectId: openId ?? undefined });
-        }
+        // Bytes, not f.text(): that silently garbles files that are not UTF-8.
+        const contentBase64 = bytesToBase64(new Uint8Array(await f.arrayBuffer()));
+        await api.uploadBinary({ name: f.name, mime: f.type || undefined, contentBase64, projectId: openId ?? undefined });
         ok++;
       } catch (e) {
         toast(`${f.name}: ${errMsg(e)}`, "error");

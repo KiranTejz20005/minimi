@@ -5,7 +5,7 @@ import type { ChatSettings, Toast } from "./types";
 import { ArrowUp, Chevron, Close, FileIcon, Mic, Paperclip, Plus, Spinner, StopSquare } from "./icons";
 import { ApprovalMenu } from "./ApprovalMenu";
 
-import { ACCEPT, bytesToBase64, classifyFile, fileKindLabel, validateFile } from "./attach";
+import { ACCEPT, bytesToBase64, fileKindLabel, validateFile } from "./attach";
 
 type Att = { localId: string; name: string; status: "uploading" | "done" | "error"; ref?: AttachmentRef; error?: string };
 
@@ -14,7 +14,6 @@ interface Props {
   variant?: "hero" | "dock";
   streaming: boolean;
   hasMessages: boolean;
-  conversationId: string | undefined;
   integrations: Integrations | null;
   settings: ChatSettings;
   setSettings: (s: ChatSettings) => void;
@@ -26,7 +25,7 @@ interface Props {
 
 const SR: any = typeof window !== "undefined" ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : null;
 
-export function Composer({ variant = "dock", streaming, hasMessages, conversationId, integrations, settings, setSettings, focusToken, onSend, onStop, toast }: Props) {
+export function Composer({ variant = "dock", streaming, hasMessages, integrations, settings, setSettings, focusToken, onSend, onStop, toast }: Props) {
   const [text, setText] = useState("");
   const [atts, setAtts] = useState<Att[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -82,16 +81,10 @@ export function Composer({ variant = "dock", streaming, hasMessages, conversatio
       if (invalid) { toast(`${file.name}: ${invalid}`, "error"); continue; }
       setAtts((a) => [...a, { localId, name: file.name, status: "uploading" }]);
       try {
-        let ref: AttachmentRef;
-        if (classifyFile(file.name, file.type) === "text") {
-          const content = await file.text();
-          if (!content.trim()) throw new Error("file is empty");
-          ref = await api.uploadFile({ name: file.name, mime: file.type || undefined, content, conversationId });
-        } else {
-          // PDF / XLSX: raw bytes as base64; the server extracts the text.
-          const contentBase64 = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
-          ref = await api.uploadBinary({ name: file.name, mime: file.type || undefined, contentBase64, conversationId });
-        }
+        // Raw bytes for every kind: the server knows the file's encoding rules, file.text() silently turns non-UTF-8 letters into "\uFFFD".
+        // No conversation yet: the file joins the chat it is sent in, which may not be the one that was open when it was attached.
+        const contentBase64 = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+        const ref = await api.uploadBinary({ name: file.name, mime: file.type || undefined, contentBase64 });
         setAtts((a) => a.map((x) => (x.localId === localId ? { ...x, status: "done", ref } : x)));
       } catch (e) {
         // Keep the chip with the server's message (413 / 415 / 400 / 422) so it is readable next to the file; the user can remove it.

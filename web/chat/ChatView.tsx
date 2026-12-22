@@ -269,7 +269,6 @@ export function ChatView(props: ChatViewProps) {
       variant={variant}
       streaming={streaming}
       hasMessages={hasMessages}
-      conversationId={conversationId}
       integrations={integrations}
       settings={settings}
       setSettings={setSettings}

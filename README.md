@@ -1,6 +1,6 @@
 # Minimi — time-aware web search chat agent
 
-A chat assistant with **one tool (`web_search`)** and a **time-indexed memory of its own past conversations**.
+A chat assistant with **web search, 35 more tools** and a **time-indexed memory of its own past conversations**.
 Ask it *"Last Tuesday I asked about Postgres hosting — has any pricing changed?"* and it finds what it said that
 day, re-checks those exact claims on the live web, and reports what changed — with citations.
 
@@ -113,6 +113,7 @@ You can verify both connections without chatting: open **Integrations** in the s
 npm test             # 54 unit tests (temporal resolver, retrieval, BM25, citations, trimming, …)
 npm run typecheck    # TypeScript for server and web client
 npm run eval         # E1–E20 behavioural evals with a mock LLM + mock search — needs NO API keys (expect 20/20)
+npm run eval:recall  # recall and routing metrics on labelled messages; offline, needs no keys (add -- --failures to list misses)
 npm run eval:latency  # real latency: live LLM + live search, p50 per query class
 npm run seed:fixtures  # load the F1–F8 eval fixture history into the DB
 ```
@@ -144,7 +145,9 @@ All configuration is via environment variables (loaded from `.env`). Defaults sh
 | `FORCE_SEARCH` | `1` | Search by default on factual/time-sensitive questions; `0` = model decides |
 | `MAX_STEPS` | `6` | Max model steps per question (the last step answers without tools) |
 | `MAX_TOOL_CALLS_PER_TURN` / `MAX_PARALLEL_TOOLS` | `24` / `6` | Total tool calls per question; concurrent calls within a step |
-| `HISTORY_TOKEN_BUDGET` | `6000` | Estimated tokens of earlier chat sent to the model |
+| `MAX_TURN_MS` | `180000` | Time budget per question; when it is used up the agent answers with what it has (waiting for your approval does not count) |
+| `LLM_IDLE_TIMEOUT_MS` | `120000` | A model stream that stays silent this long is aborted and retried once |
+| `HISTORY_TOKEN_BUDGET` | `6000` | Estimated tokens of earlier chat sent to the model; older messages are summarised |
 | `MAX_SEARCHES_PER_STEP` / `MAX_SEARCHES_PER_TURN` | `12` / `16` | Search fan-out limits |
 | `SEARCH_TIMEOUT_MS` / `SEARCH_CACHE_TTL_SEC` | `6000` / `600` | Per-search timeout; result cache TTL |
 | `CLOCK_OVERRIDE` | — | Dev only: pretend "now" is this ISO-8601 instant |
@@ -156,7 +159,7 @@ questions, but keep the per-step cap at 5 or more or a "check these 5 tools" que
 
 ## Architecture
 
-One server process, one agent, one tool. Everything that can be decided in code is decided in code; the model is
+One server process, one agent, one tool registry. Everything that can be decided in code is decided in code; the model is
 only used for what needs language: choosing searches and writing the answer.
 
 ![Architecture diagram: browser to HTTP layer to the six-step runTurn pipeline, with the LLM, search runner, digest queue and SQLite](docs/architecture.svg)
@@ -165,8 +168,11 @@ only used for what needs language: choosing searches and writing the answer.
 
 1. **Resolve time in code.** `chrono-node` + Luxon turn "Monday", "3 Nov", "since last week" into concrete dates
    in the browser's time zone. The model never does date arithmetic.
-2. **Recall in code, not as a tool.** Memory lookup is date window first, BM25 on topic second. It returns an
-   explicit *hit*, *miss* ("no saved conversation for 3 Nov") or *none*. A miss is passed to the model as a fact,
+2. **Decide what is needed, then recall in code.** `src/agent/intent.ts` decides from who said what to whom, not from
+   dates or single words, whether the message refers to earlier chats. If so, memory is looked up by date window and
+   topic (SQLite FTS5 plus a relevance score), never including the current turn. It returns an explicit *hit*,
+   *possible* match, *miss* ("no saved conversation for 3 Nov") or *none*. When the rules are not sure, the model can
+   still call `memory_search`. A miss is passed to the model as a fact,
    so it says "I have no record" instead of inventing one. No model round-trip is spent on memory.
 3. **Search in parallel.** The model can emit several independent `web_search` calls in one step; they run
    concurrently, each with its own timeout, and results are trimmed to the relevant excerpts and numbered.
@@ -230,6 +236,7 @@ The UI uses these; they're handy for scripting too (add `-u minimi:$ACCESS_TOKEN
 | `POST /api/approve` · `POST /api/feedback` | Resolve a tool approval · save thumbs up/down |
 | `GET /api/runs` · `GET /api/runs/:id` · `GET /api/trace/:turnId` | Execution traces per question |
 | `GET /api/stats` | Usage analytics |
+| `GET /api/tools` | Tools that can be switched off (`disabledTools` in `PUT /api/preferences`, comma-separated names) |
 | `GET /api/integrations` · `PUT /api/integrations/tavily` · `POST /api/integrations/test` | Connector status, set search key, connectivity test |
 | `GET/POST /api/dev/clock` · `POST /api/import` | **Dev only** (disabled in production) |
 
@@ -275,7 +282,10 @@ The server validates the value and falls back to **Approve for me** for anything
 
 Tools live in `src/tools/` and are registered in one place, `src/tools/registry.ts`. A tool is a single
 `ToolDefinition` (schema, validation, `run`, timeout, per-turn limit, approval policy); the loop, permission gate and
-UI derive everything else from it, so adding a tool is: write the definition, add it to `BUILTIN_TOOLS`.
+UI derive everything else from it. New tools are written with `defineTool` (`src/tools/define.ts`): one zod shape gives
+both the schema the model sees and the validation, and the prompt's tool list, limits, retries and error texts follow
+from the definition. Add the tool to `LIBRARY_TOOLS` in `src/tools/library/index.ts` and it works; the agent loop is
+never touched. (A label in `web/chat/tools.ts` is needed too; a test fails until it is there.)
 
 | Tool | What it does | Approval |
 |---|---|---|
@@ -285,6 +295,23 @@ UI derive everything else from it, so adding a tool is: write the definition, ad
 | `read_attachment` | Outline / read / search / table stats for uploaded PDF, CSV, XLSX, text | never |
 | `save_memory` | Save, update, forget, list, search facts you asked it to remember | every write |
 | `memory_search` / `lookup_claims` | Search earlier chats / structured facts from earlier answers | never |
+| `get_weather` / `convert_currency` / `get_latest_news` | Forecast · exchange rates · the Discover feed | "request" mode (news: never) |
+
+The library (`src/tools/library/`). Every network tool uses a public API without a key, asks only in "request" mode, and
+sends nothing but the query:
+
+| Group | Tools |
+|---|---|
+| World | `find_place`, `get_air_quality`, `get_weather_history` (Open-Meteo), `get_public_holidays` (Nager.Date), `get_earthquakes` (USGS), `get_country_stats` (World Bank) |
+| Reference | `wikipedia`, `define_word`, `search_papers` (Crossref), `search_books` (Open Library), `search_hacker_news` |
+| Developer | `github_repo`, `search_github`, `package_info` (npm, PyPI), `check_vulnerabilities` (OSV), `search_stackoverflow`, `test_regex` (offline) |
+| Money | `get_crypto_price` (CoinGecko), `finance_calculator` (offline: loan, growth, savings goal) |
+| Web | `read_feed`, `find_archived_page` (Wayback Machine) |
+| Utilities (offline) | `text_stats`, `transform_text`, `random_pick`, `statistics` |
+| Tasks | `manage_tasks`: a to-do list kept across chats. Every change asks first, except in "full" mode |
+
+Each tool can be switched off in **Settings → Preferences → Chat tools**. The server enforces it: a switched-off tool is
+not offered to the model and is refused if the model asks for it anyway.
 
 Approval modes (composer): `request` asks before network actions, `auto` asks only for risky actions (memory writes,
 private-looking URLs), `full` never asks.

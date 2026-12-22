@@ -39,7 +39,36 @@ export function humanizeTool(name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+const meta = (title: string, icon: ToolIconKey, verb: string, running: string, done: string, failed: string): ToolMeta => ({ title, icon, verb, running, done, failed, describe: ident });
+
 export const TOOL_META: Record<string, ToolMeta> = {
+  get_latest_news: meta("Latest news", "globe", "Read latest news", "Reading the news", "Read the news", "News unavailable"),
+  find_place: meta("Find a place", "globe", "Look up a place", "Finding place", "Found place", "Place not found"),
+  get_air_quality: meta("Air quality", "globe", "Check air quality", "Checking air quality", "Checked air quality", "Air quality unavailable"),
+  get_weather_history: meta("Past weather", "globe", "Check past weather", "Checking past weather", "Checked past weather", "Past weather unavailable"),
+  get_public_holidays: meta("Public holidays", "globe", "Look up holidays", "Looking up holidays", "Holidays", "Holidays unavailable"),
+  get_earthquakes: meta("Earthquakes", "globe", "Look up earthquakes", "Looking up earthquakes", "Earthquakes", "Earthquake data unavailable"),
+  get_country_stats: meta("Country statistics", "globe", "Look up statistics", "Looking up statistics", "Statistics", "Statistics unavailable"),
+  wikipedia: meta("Wikipedia", "page", "Read Wikipedia", "Reading Wikipedia", "Wikipedia", "Wikipedia lookup failed"),
+  define_word: meta("Dictionary", "page", "Look up a word", "Looking up word", "Defined", "Word not found"),
+  search_papers: meta("Research papers", "page", "Search papers", "Searching papers", "Papers", "Paper search failed"),
+  search_books: meta("Books", "page", "Search books", "Searching books", "Books", "Book search failed"),
+  search_hacker_news: meta("Hacker News", "globe", "Search Hacker News", "Searching Hacker News", "Hacker News", "Hacker News search failed"),
+  github_repo: meta("GitHub repository", "page", "Look up repository", "Reading repository", "Repository", "Repository lookup failed"),
+  search_github: meta("Search GitHub", "globe", "Search GitHub", "Searching GitHub", "Searched GitHub", "GitHub search failed"),
+  package_info: meta("Package info", "page", "Look up package", "Looking up package", "Package", "Package lookup failed"),
+  check_vulnerabilities: meta("Vulnerability check", "claims", "Check for vulnerabilities", "Checking for vulnerabilities", "Checked for vulnerabilities", "Vulnerability check failed"),
+  search_stackoverflow: meta("Stack Overflow", "globe", "Search Stack Overflow", "Searching Stack Overflow", "Searched Stack Overflow", "Stack Overflow search failed"),
+  test_regex: meta("Test a regular expression", "calc", "Test regular expression", "Testing expression", "Tested expression", "Expression test failed"),
+  get_crypto_price: meta("Crypto price", "globe", "Check crypto price", "Checking crypto price", "Checked crypto price", "Crypto price unavailable"),
+  finance_calculator: meta("Finance calculator", "calc", "Calculate", "Calculating", "Calculated", "Calculation failed"),
+  read_feed: meta("Read a feed", "page", "Read feed", "Reading feed", "Read feed", "Couldn't read feed"),
+  find_archived_page: meta("Archived page", "page", "Find archived page", "Looking in the archive", "Archived page", "No archived page"),
+  text_stats: meta("Count text", "calc", "Count text", "Counting", "Counted", "Count failed"),
+  transform_text: meta("Transform text", "file", "Transform text", "Transforming text", "Transformed text", "Transform failed"),
+  random_pick: meta("Random choice", "calc", "Pick at random", "Picking at random", "Picked at random", "Random pick failed"),
+  statistics: meta("Statistics", "calc", "Calculate statistics", "Calculating statistics", "Calculated statistics", "Statistics failed"),
+  manage_tasks: { ...meta("Tasks", "save", "Change tasks", "Updating tasks", "Tasks", "Tasks not updated"), persistent: true },
   web_search: {
     title: "Web search",
     icon: "globe",
@@ -230,6 +259,17 @@ export function approvalLines(queries: string[], actions?: ApprovalAction[] | nu
     });
   }
   return (queries ?? []).map((q) => ({ tool: "", verb: "", label: clean(String(q)), persistent: false }));
+}
+
+/** Words of the approval card. A to-do item is not "memory", and deleting one is not "saving". */
+export function approvalWording(lines: ApprovalLine[]): { title: string; warning: string; confirm: string } {
+  const changes = lines.filter((l) => l.persistent);
+  if (!changes.length) return { title: "Allow this action?", warning: "", confirm: "Approve" };
+  const only = (tool: string) => changes.every((l) => l.tool === tool);
+  const all = changes.length === lines.length;
+  if (only("manage_tasks")) return { title: "Change your tasks?", warning: "This changes the to-do list kept across your chats.", confirm: all ? "Change tasks" : "Approve" };
+  if (only("save_memory")) return { title: "Change your memory?", warning: "This changes what Minimi remembers about you in future chats.", confirm: all ? "Save to memory" : "Approve" };
+  return { title: "Save these changes?", warning: "This changes data Minimi keeps for future chats.", confirm: "Approve" };
 }
 
 /** Plain-text summary of one line ("Fetch page: https://…"). */
